@@ -5,8 +5,8 @@ using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using SistemInformasiNilaiAkademik.Data;
 using SistemInformasiNilaiAkademik.Models;
+using SistemInformasiNilaiAkademik.Services;
 using SistemInformasiNilaiAkademik.ViewModels;
-using SistemInformasiNilaiAkademik.Services.Testing;
 
 namespace SistemInformasiNilaiAkademik.Controllers
 {
@@ -14,21 +14,23 @@ namespace SistemInformasiNilaiAkademik.Controllers
     public class AdminController : Controller
     {
         private readonly AppDbContext _context;
-        private readonly ISystemTestSuite _testSuite;
+        private readonly INilaiService _nilaiService;
 
-        public AdminController(AppDbContext context, ISystemTestSuite testSuite)
+        public AdminController(AppDbContext context, INilaiService nilaiService)
         {
             _context = context;
-            _testSuite = testSuite;
+            _nilaiService = nilaiService;
         }
 
-        private async Task<PeriodeAkademikAdminViewModel> BuildPeriodeAkademikViewModelAsync(PeriodeAkademikFormViewModel? form = null)
+        private async Task<PeriodeAkademikAdminViewModel> BuildPeriodeAkademikViewModelAsync(PeriodeAkademikFormViewModel? form = null, bool showDeleted = false)
         {
-            var daftarPeriode = await _context.PeriodeAkademik
+            var daftarPeriode = await (showDeleted
+                    ? _context.PeriodeAkademik.IgnoreQueryFilters().Where(p => p.IsDeleted)
+                    : _context.PeriodeAkademik.AsQueryable())
                 .OrderByDescending(p => p.TahunAjaran)
                 .ThenByDescending(p => p.Semester == "Genap")
                 .ToListAsync();
-            var periodeAktif = daftarPeriode.FirstOrDefault(p => p.Status == "Aktif");
+            var periodeAktif = await _context.PeriodeAkademik.FirstOrDefaultAsync(p => p.Status == "Aktif");
             var tahunAjaranBerikutnya = periodeAktif?.TahunAjaran ?? string.Empty;
             var bagianTahun = tahunAjaranBerikutnya.Split('/', StringSplitOptions.TrimEntries);
             if (periodeAktif?.Semester == "Genap" && bagianTahun.Length == 2 &&
@@ -36,6 +38,8 @@ namespace SistemInformasiNilaiAkademik.Controllers
             {
                 tahunAjaranBerikutnya = $"{tahunMulai + 1}/{tahunSelesai + 1}";
             }
+
+            ViewBag.ShowDeleted = showDeleted;
 
             return new PeriodeAkademikAdminViewModel
             {
@@ -50,9 +54,9 @@ namespace SistemInformasiNilaiAkademik.Controllers
         }
 
         // ==================== PERIODE AKADEMIK ====================
-        public async Task<IActionResult> PeriodeAkademik()
+        public async Task<IActionResult> PeriodeAkademik(bool showDeleted = false)
         {
-            return View(await BuildPeriodeAkademikViewModelAsync());
+            return View(await BuildPeriodeAkademikViewModelAsync(showDeleted: showDeleted));
         }
 
         [HttpPost]
@@ -86,9 +90,14 @@ namespace SistemInformasiNilaiAkademik.Controllers
                 ModelState.AddModelError("Form.TanggalSelesai", "Tanggal selesai harus sama atau setelah tanggal mulai.");
             }
 
-            if (await _context.PeriodeAkademik.AnyAsync(p => p.TahunAjaran == form.TahunAjaran && p.Semester == form.Semester))
+            var existingPeriode = await _context.PeriodeAkademik
+                .IgnoreQueryFilters()
+                .FirstOrDefaultAsync(p => p.TahunAjaran == form.TahunAjaran && p.Semester == form.Semester);
+            if (existingPeriode != null)
             {
-                ModelState.AddModelError("Form.Semester", "Periode untuk semester dan tahun ajaran tersebut sudah tersedia.");
+                ModelState.AddModelError("Form.Semester", existingPeriode.IsDeleted
+                    ? "Periode tersebut sudah ada di data terhapus. Pulihkan dari daftar data terhapus."
+                    : "Periode untuk semester dan tahun ajaran tersebut sudah tersedia.");
             }
 
             if (!ModelState.IsValid)
@@ -159,11 +168,68 @@ namespace SistemInformasiNilaiAkademik.Controllers
             return RedirectToAction(nameof(PeriodeAkademik));
         }
 
-        // ==================== PENGUJIAN SISTEM OTOMATIS (NFR-03) ====================
-        public async Task<IActionResult> Pengujian()
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> DeletePeriodeAkademik(int id)
         {
-            var result = await _testSuite.RunAllTestsAsync();
-            return View(result);
+            var periode = await _context.PeriodeAkademik.FindAsync(id);
+            if (periode == null) return NotFound();
+
+            if (periode.Status == "Aktif")
+            {
+                TempData["ErrorMessage"] = $"Periode aktif ({periode.NamaPeriode}) tidak dapat dihapus. Aktifkan periode lain terlebih dahulu.";
+                return RedirectToAction(nameof(PeriodeAkademik));
+            }
+
+            periode.Status = "Nonaktif";
+            _context.SoftDelete(periode, GetCurrentUserId());
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Periode {periode.NamaPeriode} berhasil dihapus (soft delete).";
+            return RedirectToAction(nameof(PeriodeAkademik));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> RestorePeriodeAkademik(int id)
+        {
+            var periode = await _context.PeriodeAkademik.IgnoreQueryFilters().FirstOrDefaultAsync(p => p.IdPeriode == id);
+            if (periode == null) return NotFound();
+
+            _context.RestoreSoftDeleted(periode);
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Periode {periode.NamaPeriode} berhasil dipulihkan.";
+            return RedirectToAction(nameof(PeriodeAkademik), new { showDeleted = true });
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> HardDeletePeriodeAkademik(int id)
+        {
+            var periode = await _context.PeriodeAkademik.IgnoreQueryFilters()
+                .Include(p => p.PenugasanList)
+                .Include(p => p.NilaiList)
+                .Include(p => p.RekapNilaiList)
+                .Include(p => p.KehadiranList)
+                .FirstOrDefaultAsync(p => p.IdPeriode == id);
+            if (periode == null) return NotFound();
+
+            if (!periode.IsDeleted || periode.Status == "Aktif")
+            {
+                TempData["ErrorMessage"] = "Hanya periode nonaktif yang sudah berada di arsip terhapus yang dapat dihapus permanen.";
+                return RedirectToAction(nameof(PeriodeAkademik), new { showDeleted = true });
+            }
+
+            _context.HardDeleteRange(periode.KehadiranList);
+            _context.HardDeleteRange(periode.RekapNilaiList);
+            _context.HardDeleteRange(periode.NilaiList);
+            _context.HardDeleteRange(periode.PenugasanList);
+            _context.HardDelete(periode);
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Periode {periode.NamaPeriode} berhasil dihapus permanen dari database.";
+            return RedirectToAction(nameof(PeriodeAkademik), new { showDeleted = true });
         }
 
         // ==================== DASHBOARD ADMIN ====================
@@ -220,9 +286,13 @@ namespace SistemInformasiNilaiAkademik.Controllers
         }
 
         // ==================== FR-02: MASTER DATA SISWA ====================
-        public async Task<IActionResult> Siswa(string? search, int? kelasId)
+        public async Task<IActionResult> Siswa(string? search, int? kelasId, bool showDeleted = false)
         {
-            var query = _context.Siswa.Include(s => s.Kelas).AsQueryable();
+            var query = (showDeleted
+                    ? _context.Siswa.IgnoreQueryFilters().Where(s => s.IsDeleted)
+                    : _context.Siswa.AsQueryable())
+                .Include(s => s.Kelas)
+                .AsQueryable();
 
             if (!string.IsNullOrWhiteSpace(search))
             {
@@ -237,6 +307,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
 
             ViewBag.KelasList = new SelectList(await _context.Kelas.OrderBy(k => k.NamaKelas).ToListAsync(), "IdKelas", "NamaKelas", kelasId);
             ViewBag.Search = search;
+            ViewBag.ShowDeleted = showDeleted;
 
             var list = await query.OrderBy(s => s.NamaSiswa).ToListAsync();
             return View(list);
@@ -256,13 +327,19 @@ namespace SistemInformasiNilaiAkademik.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> CreateSiswa(SiswaFormViewModel model)
         {
-            if (await _context.Siswa.AnyAsync(s => s.Nis == model.Nis))
+            var existingNis = await _context.Siswa.IgnoreQueryFilters().FirstOrDefaultAsync(s => s.Nis == model.Nis);
+            if (existingNis != null)
             {
-                ModelState.AddModelError("Nis", "NIS sudah terdaftar.");
+                ModelState.AddModelError("Nis", existingNis.IsDeleted
+                    ? "NIS sudah terdaftar pada data terhapus. Pulihkan data siswa lama jika ingin menggunakannya kembali."
+                    : "NIS sudah terdaftar.");
             }
-            if (await _context.Siswa.AnyAsync(s => s.Nisn == model.Nisn))
+            var existingNisn = await _context.Siswa.IgnoreQueryFilters().FirstOrDefaultAsync(s => s.Nisn == model.Nisn);
+            if (existingNisn != null)
             {
-                ModelState.AddModelError("Nisn", "NISN sudah terdaftar.");
+                ModelState.AddModelError("Nisn", existingNisn.IsDeleted
+                    ? "NISN sudah terdaftar pada data terhapus. Pulihkan data siswa lama jika ingin menggunakannya kembali."
+                    : "NISN sudah terdaftar.");
             }
 
             if (!ModelState.IsValid)
@@ -318,11 +395,11 @@ namespace SistemInformasiNilaiAkademik.Controllers
         {
             if (id != model.IdSiswa) return NotFound();
 
-            if (await _context.Siswa.AnyAsync(s => s.Nis == model.Nis && s.IdSiswa != id))
+            if (await _context.Siswa.IgnoreQueryFilters().AnyAsync(s => s.Nis == model.Nis && s.IdSiswa != id))
             {
                 ModelState.AddModelError("Nis", "NIS sudah digunakan oleh siswa lain.");
             }
-            if (await _context.Siswa.AnyAsync(s => s.Nisn == model.Nisn && s.IdSiswa != id))
+            if (await _context.Siswa.IgnoreQueryFilters().AnyAsync(s => s.Nisn == model.Nisn && s.IdSiswa != id))
             {
                 ModelState.AddModelError("Nisn", "NISN sudah digunakan oleh siswa lain.");
             }
@@ -356,30 +433,65 @@ namespace SistemInformasiNilaiAkademik.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> DeleteSiswa(int id)
         {
-            var s = await _context.Siswa.Include(x => x.NilaiList).FirstOrDefaultAsync(x => x.IdSiswa == id);
+            var s = await _context.Siswa.FirstOrDefaultAsync(x => x.IdSiswa == id);
             if (s == null) return NotFound();
 
-            if (s.NilaiList.Any())
-            {
-                // Sesuai SRS FR-02: data yang memiliki transaksi nilai tidak dihapus permanen
-                s.Status = "Nonaktif";
-                await _context.SaveChangesAsync();
-                TempData["WarningMessage"] = $"Siswa {s.NamaSiswa} memiliki transaksi nilai, sehingga statusnya diubah menjadi Nonaktif (soft delete).";
-            }
-            else
-            {
-                _context.Siswa.Remove(s);
-                await _context.SaveChangesAsync();
-                TempData["SuccessMessage"] = $"Siswa {s.NamaSiswa} berhasil dihapus.";
-            }
+            s.Status = "Nonaktif";
+            _context.SoftDelete(s, GetCurrentUserId());
+            await _context.SaveChangesAsync();
 
+            TempData["SuccessMessage"] = $"Siswa {s.NamaSiswa} berhasil dihapus (soft delete).";
             return RedirectToAction(nameof(Siswa));
         }
 
-        // ==================== FR-03: MASTER DATA GURU ====================
-        public async Task<IActionResult> Guru(string? search)
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> RestoreSiswa(int id)
         {
-            var query = _context.Guru
+            var s = await _context.Siswa.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.IdSiswa == id);
+            if (s == null) return NotFound();
+
+            _context.RestoreSoftDeleted(s);
+            s.Status = "Aktif";
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Data siswa {s.NamaSiswa} berhasil dipulihkan.";
+            return RedirectToAction(nameof(Siswa), new { showDeleted = true });
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> HardDeleteSiswa(int id)
+        {
+            var s = await _context.Siswa.IgnoreQueryFilters()
+                .Include(x => x.NilaiList)
+                .Include(x => x.RekapNilaiList)
+                .Include(x => x.KehadiranList)
+                .FirstOrDefaultAsync(x => x.IdSiswa == id);
+            if (s == null) return NotFound();
+
+            if (!s.IsDeleted)
+            {
+                TempData["ErrorMessage"] = "Hapus data siswa terlebih dahulu (soft delete) sebelum menghapus permanen.";
+                return RedirectToAction(nameof(Siswa));
+            }
+
+            _context.HardDeleteRange(s.KehadiranList);
+            _context.HardDeleteRange(s.RekapNilaiList);
+            _context.HardDeleteRange(s.NilaiList);
+            _context.HardDelete(s);
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Data siswa {s.NamaSiswa} berhasil dihapus permanen dari database.";
+            return RedirectToAction(nameof(Siswa), new { showDeleted = true });
+        }
+
+        // ==================== FR-03: MASTER DATA GURU ====================
+        public async Task<IActionResult> Guru(string? search, bool showDeleted = false)
+        {
+            var query = (showDeleted
+                    ? _context.Guru.IgnoreQueryFilters().Where(g => g.IsDeleted)
+                    : _context.Guru.AsQueryable())
                 .Include(g => g.Pengguna)
                 .Include(g => g.KelasWali)
                 .Include(g => g.PenugasanList)
@@ -394,6 +506,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
 
             var list = await query.OrderBy(g => g.Nama).ToListAsync();
             ViewBag.Search = search;
+            ViewBag.ShowDeleted = showDeleted;
             return View(list);
         }
 
@@ -401,7 +514,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
         public async Task<IActionResult> CreateGuru()
         {
             // Ambil akun pengguna dengan role Guru atau WaliKelas yang belum ditautkan ke data Guru
-            var existingGuruUserIds = await _context.Guru.Select(g => g.IdPengguna).ToListAsync();
+            var existingGuruUserIds = await _context.Guru.IgnoreQueryFilters().Select(g => g.IdPengguna).ToListAsync();
             var unlinkedUsers = await _context.Pengguna
                 .Include(p => p.Role)
                 .Where(p => !existingGuruUserIds.Contains(p.IdPengguna) && p.Role != null && (p.Role.NamaRole == "Guru" || p.Role.NamaRole == "WaliKelas"))
@@ -418,15 +531,18 @@ namespace SistemInformasiNilaiAkademik.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> CreateGuru(GuruFormViewModel model)
         {
-            if (await _context.Guru.AnyAsync(g => g.NipNrg == model.NipNrg))
+            var existingNip = await _context.Guru.IgnoreQueryFilters().FirstOrDefaultAsync(g => g.NipNrg == model.NipNrg);
+            if (existingNip != null)
             {
-                ModelState.AddModelError("NipNrg", "NIP/NRG sudah terdaftar.");
+                ModelState.AddModelError("NipNrg", existingNip.IsDeleted
+                    ? "NIP/NRG sudah terdaftar pada data guru terhapus. Pulihkan data guru lama jika ingin menggunakannya kembali."
+                    : "NIP/NRG sudah terdaftar.");
             }
 
             // Jika admin mengisi username & password baru untuk membuat akun pengguna sekaligus
             if (model.IdPengguna == 0 && !string.IsNullOrWhiteSpace(model.Username) && !string.IsNullOrWhiteSpace(model.Password))
             {
-                if (await _context.Pengguna.AnyAsync(p => p.Username == model.Username))
+                if (await _context.Pengguna.IgnoreQueryFilters().AnyAsync(p => p.Username.ToLower() == model.Username.Trim().ToLower()))
                 {
                     ModelState.AddModelError("Username", "Username sudah digunakan.");
                 }
@@ -434,7 +550,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
 
             if (!ModelState.IsValid)
             {
-                var existingGuruUserIds = await _context.Guru.Select(g => g.IdPengguna).ToListAsync();
+                var existingGuruUserIds = await _context.Guru.IgnoreQueryFilters().Select(g => g.IdPengguna).ToListAsync();
                 var unlinkedUsers = await _context.Pengguna
                     .Include(p => p.Role)
                     .Where(p => !existingGuruUserIds.Contains(p.IdPengguna) && p.Role != null && (p.Role.NamaRole == "Guru" || p.Role.NamaRole == "WaliKelas"))
@@ -499,7 +615,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
         {
             if (id != model.IdGuru) return NotFound();
 
-            if (await _context.Guru.AnyAsync(g => g.NipNrg == model.NipNrg && g.IdGuru != id))
+            if (await _context.Guru.IgnoreQueryFilters().AnyAsync(g => g.NipNrg == model.NipNrg && g.IdGuru != id))
             {
                 ModelState.AddModelError("NipNrg", "NIP/NRG sudah digunakan guru lain.");
             }
@@ -537,34 +653,104 @@ namespace SistemInformasiNilaiAkademik.Controllers
         public async Task<IActionResult> DeleteGuru(int id)
         {
             var g = await _context.Guru
-                .Include(x => x.NilaiDiinputList)
+                .Include(x => x.Pengguna)
                 .Include(x => x.PenugasanList)
                 .Include(x => x.KelasWali)
                 .FirstOrDefaultAsync(x => x.IdGuru == id);
 
             if (g == null) return NotFound();
 
-            if (g.NilaiDiinputList.Any() || g.KelasWali != null)
+            int userId = GetCurrentUserId();
+
+            if (g.KelasWali != null)
             {
-                g.Status = "Nonaktif";
-                await _context.SaveChangesAsync();
-                TempData["WarningMessage"] = $"Guru {g.Nama} memiliki transaksi nilai atau ditugaskan sebagai wali kelas, status diubah menjadi Nonaktif.";
-            }
-            else
-            {
-                _context.PenugasanMengajar.RemoveRange(g.PenugasanList);
-                _context.Guru.Remove(g);
-                await _context.SaveChangesAsync();
-                TempData["SuccessMessage"] = $"Guru {g.Nama} berhasil dihapus.";
+                g.KelasWali.IdWaliKelas = null;
             }
 
+            foreach (var p in g.PenugasanList)
+            {
+                _context.SoftDelete(p, userId);
+            }
+
+            if (g.Pengguna != null)
+            {
+                g.Pengguna.Status = "Nonaktif";
+            }
+
+            g.Status = "Nonaktif";
+            _context.SoftDelete(g, userId);
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Guru {g.Nama} berhasil dihapus (soft delete).";
             return RedirectToAction(nameof(Guru));
         }
 
-        // ==================== FR-04: MASTER DATA MAPEL ====================
-        public async Task<IActionResult> Mapel(string? search, string? kelompok)
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> RestoreGuru(int id)
         {
-            var query = _context.Mapel.Include(m => m.Jurusan).AsQueryable();
+            var g = await _context.Guru.IgnoreQueryFilters()
+                .Include(x => x.Pengguna)
+                .FirstOrDefaultAsync(x => x.IdGuru == id);
+            if (g == null) return NotFound();
+
+            _context.RestoreSoftDeleted(g);
+            g.Status = "Aktif";
+            if (g.Pengguna != null && !g.Pengguna.IsDeleted)
+            {
+                g.Pengguna.Status = "Aktif";
+            }
+
+            await _context.SaveChangesAsync();
+            TempData["SuccessMessage"] = $"Data guru {g.Nama} berhasil dipulihkan.";
+            return RedirectToAction(nameof(Guru), new { showDeleted = true });
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> HardDeleteGuru(int id)
+        {
+            var g = await _context.Guru.IgnoreQueryFilters()
+                .Include(x => x.PenugasanList)
+                .Include(x => x.NilaiDiinputList)
+                .Include(x => x.KehadiranList)
+                .Include(x => x.KelasWali)
+                .FirstOrDefaultAsync(x => x.IdGuru == id);
+            if (g == null) return NotFound();
+
+            if (!g.IsDeleted)
+            {
+                TempData["ErrorMessage"] = "Hapus data guru terlebih dahulu (soft delete) sebelum menghapus permanen.";
+                return RedirectToAction(nameof(Guru));
+            }
+
+            if (g.NilaiDiinputList.Any() || g.KehadiranList.Any())
+            {
+                TempData["ErrorMessage"] = $"Guru {g.Nama} tidak dapat dihapus permanen karena masih tercatat sebagai penginput pada riwayat nilai atau kehadiran siswa.";
+                return RedirectToAction(nameof(Guru), new { showDeleted = true });
+            }
+
+            if (g.KelasWali != null)
+            {
+                g.KelasWali.IdWaliKelas = null;
+            }
+
+            _context.HardDeleteRange(g.PenugasanList);
+            _context.HardDelete(g);
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Data guru {g.Nama} berhasil dihapus permanen dari database.";
+            return RedirectToAction(nameof(Guru), new { showDeleted = true });
+        }
+
+        // ==================== FR-04: MASTER DATA MAPEL ====================
+        public async Task<IActionResult> Mapel(string? search, string? kelompok, bool showDeleted = false)
+        {
+            var query = (showDeleted
+                    ? _context.Mapel.IgnoreQueryFilters().Where(m => m.IsDeleted)
+                    : _context.Mapel.AsQueryable())
+                .Include(m => m.Jurusan)
+                .AsQueryable();
 
             if (!string.IsNullOrWhiteSpace(search))
             {
@@ -579,6 +765,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
 
             ViewBag.Search = search;
             ViewBag.Kelompok = kelompok;
+            ViewBag.ShowDeleted = showDeleted;
 
             var list = await query.OrderBy(m => m.KodeMapel).ToListAsync();
             return View(list);
@@ -598,9 +785,13 @@ namespace SistemInformasiNilaiAkademik.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> CreateMapel(MapelFormViewModel model)
         {
-            if (await _context.Mapel.AnyAsync(m => m.KodeMapel == model.KodeMapel))
+            var normalizedKode = model.KodeMapel.Trim().ToUpper();
+            var existingKode = await _context.Mapel.IgnoreQueryFilters().FirstOrDefaultAsync(m => m.KodeMapel.ToUpper() == normalizedKode);
+            if (existingKode != null)
             {
-                ModelState.AddModelError("KodeMapel", "Kode mata pelajaran sudah digunakan.");
+                ModelState.AddModelError("KodeMapel", existingKode.IsDeleted
+                    ? "Kode mata pelajaran sudah ada di data terhapus. Pulihkan data lama jika ingin menggunakannya kembali."
+                    : "Kode mata pelajaran sudah digunakan.");
             }
 
             if (!ModelState.IsValid)
@@ -611,7 +802,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
 
             var mapel = new Mapel
             {
-                KodeMapel = model.KodeMapel.Trim().ToUpper(),
+                KodeMapel = normalizedKode,
                 NamaMapel = model.NamaMapel.Trim(),
                 Kelompok = model.Kelompok,
                 IdJurusan = model.Kelompok == "Kejuruan" ? model.IdJurusan : null,
@@ -622,13 +813,18 @@ namespace SistemInformasiNilaiAkademik.Controllers
             _context.Mapel.Add(mapel);
             await _context.SaveChangesAsync();
 
-            // Beri bobot default 30%, 30%, 40% otomatis
+            // Beri bobot default 0% Kehadiran, 30% Harian, 30% UTS, 40% UAS otomatis
+            var kompKehadiran = await _context.KomponenNilai.FirstOrDefaultAsync(k => k.NamaKomponen == "Kehadiran");
             var kompHarian = await _context.KomponenNilai.FirstOrDefaultAsync(k => k.NamaKomponen == "Harian");
             var kompUTS = await _context.KomponenNilai.FirstOrDefaultAsync(k => k.NamaKomponen == "UTS");
             var kompUAS = await _context.KomponenNilai.FirstOrDefaultAsync(k => k.NamaKomponen == "UAS");
 
             if (kompHarian != null && kompUTS != null && kompUAS != null)
             {
+                if (kompKehadiran != null)
+                {
+                    _context.BobotNilai.Add(new BobotNilai { IdMapel = mapel.IdMapel, IdKomponen = kompKehadiran.IdKomponen, Persentase = 0m });
+                }
                 _context.BobotNilai.AddRange(
                     new BobotNilai { IdMapel = mapel.IdMapel, IdKomponen = kompHarian.IdKomponen, Persentase = 30m },
                     new BobotNilai { IdMapel = mapel.IdMapel, IdKomponen = kompUTS.IdKomponen, Persentase = 30m },
@@ -667,7 +863,8 @@ namespace SistemInformasiNilaiAkademik.Controllers
         {
             if (id != model.IdMapel) return NotFound();
 
-            if (await _context.Mapel.AnyAsync(m => m.KodeMapel == model.KodeMapel && m.IdMapel != id))
+            var normalizedKode = model.KodeMapel.Trim().ToUpper();
+            if (await _context.Mapel.IgnoreQueryFilters().AnyAsync(m => m.KodeMapel.ToUpper() == normalizedKode && m.IdMapel != id))
             {
                 ModelState.AddModelError("KodeMapel", "Kode mapel sudah digunakan.");
             }
@@ -681,7 +878,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
             var m = await _context.Mapel.FindAsync(id);
             if (m == null) return NotFound();
 
-            m.KodeMapel = model.KodeMapel.Trim().ToUpper();
+            m.KodeMapel = normalizedKode;
             m.NamaMapel = model.NamaMapel.Trim();
             m.Kelompok = model.Kelompok;
             m.IdJurusan = model.Kelompok == "Kejuruan" ? model.IdJurusan : null;
@@ -699,37 +896,97 @@ namespace SistemInformasiNilaiAkademik.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> DeleteMapel(int id)
         {
-            var m = await _context.Mapel.Include(x => x.NilaiList).FirstOrDefaultAsync(x => x.IdMapel == id);
+            var m = await _context.Mapel
+                .Include(x => x.BobotNilaiList)
+                .Include(x => x.PenugasanList)
+                .FirstOrDefaultAsync(x => x.IdMapel == id);
             if (m == null) return NotFound();
 
-            if (m.NilaiList.Any())
+            int userId = GetCurrentUserId();
+            foreach (var bobot in m.BobotNilaiList)
             {
-                m.Status = "Nonaktif";
-                await _context.SaveChangesAsync();
-                TempData["WarningMessage"] = $"Mapel {m.NamaMapel} sudah memiliki transaksi nilai, status diubah menjadi Nonaktif (soft delete).";
+                _context.SoftDelete(bobot, userId);
             }
-            else
+            foreach (var penugasan in m.PenugasanList)
             {
-                var bobots = await _context.BobotNilai.Where(b => b.IdMapel == id).ToListAsync();
-                _context.BobotNilai.RemoveRange(bobots);
-                _context.Mapel.Remove(m);
-                await _context.SaveChangesAsync();
-                TempData["SuccessMessage"] = $"Mapel {m.NamaMapel} berhasil dihapus.";
+                _context.SoftDelete(penugasan, userId);
             }
 
+            m.Status = "Nonaktif";
+            _context.SoftDelete(m, userId);
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Mapel {m.NamaMapel} berhasil dihapus (soft delete).";
             return RedirectToAction(nameof(Mapel));
         }
 
-        // ==================== FR-05: MASTER DATA KELAS ====================
-        public async Task<IActionResult> Kelas()
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> RestoreMapel(int id)
         {
-            var list = await _context.Kelas
+            var m = await _context.Mapel.IgnoreQueryFilters()
+                .Include(x => x.BobotNilaiList)
+                .FirstOrDefaultAsync(x => x.IdMapel == id);
+            if (m == null) return NotFound();
+
+            _context.RestoreSoftDeleted(m);
+            m.Status = "Aktif";
+            foreach (var bobot in m.BobotNilaiList.Where(b => b.IsDeleted))
+            {
+                _context.RestoreSoftDeleted(bobot);
+            }
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Mapel {m.NamaMapel} berhasil dipulihkan.";
+            return RedirectToAction(nameof(Mapel), new { showDeleted = true });
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> HardDeleteMapel(int id)
+        {
+            var m = await _context.Mapel.IgnoreQueryFilters()
+                .Include(x => x.BobotNilaiList)
+                .Include(x => x.PenugasanList)
+                .Include(x => x.NilaiList)
+                .Include(x => x.RekapNilaiList)
+                .Include(x => x.KehadiranList)
+                .FirstOrDefaultAsync(x => x.IdMapel == id);
+            if (m == null) return NotFound();
+
+            if (!m.IsDeleted)
+            {
+                TempData["ErrorMessage"] = "Hapus mata pelajaran terlebih dahulu (soft delete) sebelum menghapus permanen.";
+                return RedirectToAction(nameof(Mapel));
+            }
+
+            _context.HardDeleteRange(m.KehadiranList);
+            _context.HardDeleteRange(m.RekapNilaiList);
+            _context.HardDeleteRange(m.NilaiList);
+            _context.HardDeleteRange(m.PenugasanList);
+            _context.HardDeleteRange(m.BobotNilaiList);
+            _context.HardDelete(m);
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Mapel {m.NamaMapel} berhasil dihapus permanen dari database.";
+            return RedirectToAction(nameof(Mapel), new { showDeleted = true });
+        }
+
+        // ==================== FR-05: MASTER DATA KELAS ====================
+        public async Task<IActionResult> Kelas(bool showDeleted = false)
+        {
+            var query = showDeleted
+                ? _context.Kelas.IgnoreQueryFilters().Where(k => k.IsDeleted)
+                : _context.Kelas.AsQueryable();
+
+            var list = await query
                 .Include(k => k.Jurusan)
                 .Include(k => k.WaliKelas)
                 .Include(k => k.SiswaList)
                 .OrderBy(k => k.NamaKelas)
                 .ToListAsync();
 
+            ViewBag.ShowDeleted = showDeleted;
             return View(list);
         }
 
@@ -751,9 +1008,13 @@ namespace SistemInformasiNilaiAkademik.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> CreateKelas(KelasFormViewModel model)
         {
-            if (await _context.Kelas.AnyAsync(k => k.NamaKelas == model.NamaKelas))
+            var normalizedNama = model.NamaKelas.Trim();
+            var existingNama = await _context.Kelas.IgnoreQueryFilters().FirstOrDefaultAsync(k => k.NamaKelas == normalizedNama);
+            if (existingNama != null)
             {
-                ModelState.AddModelError("NamaKelas", "Nama kelas sudah ada.");
+                ModelState.AddModelError("NamaKelas", existingNama.IsDeleted
+                    ? "Nama kelas sudah ada pada data terhapus. Pulihkan data kelas lama jika ingin menggunakannya kembali."
+                    : "Nama kelas sudah ada.");
             }
 
             if (model.IdWaliKelas.HasValue)
@@ -775,7 +1036,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
 
             var k = new Kelas
             {
-                NamaKelas = model.NamaKelas.Trim(),
+                NamaKelas = normalizedNama,
                 Tingkat = model.Tingkat,
                 IdJurusan = model.IdJurusan,
                 IdWaliKelas = model.IdWaliKelas,
@@ -830,7 +1091,8 @@ namespace SistemInformasiNilaiAkademik.Controllers
         {
             if (id != model.IdKelas) return NotFound();
 
-            if (await _context.Kelas.AnyAsync(k => k.NamaKelas == model.NamaKelas && k.IdKelas != id))
+            var normalizedNama = model.NamaKelas.Trim();
+            if (await _context.Kelas.IgnoreQueryFilters().AnyAsync(k => k.NamaKelas == normalizedNama && k.IdKelas != id))
             {
                 ModelState.AddModelError("NamaKelas", "Nama kelas sudah digunakan.");
             }
@@ -855,7 +1117,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
             var k = await _context.Kelas.FindAsync(id);
             if (k == null) return NotFound();
 
-            k.NamaKelas = model.NamaKelas.Trim();
+            k.NamaKelas = normalizedNama;
             k.Tingkat = model.Tingkat;
             k.IdJurusan = model.IdJurusan;
             k.IdWaliKelas = model.IdWaliKelas;
@@ -882,21 +1144,76 @@ namespace SistemInformasiNilaiAkademik.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> DeleteKelas(int id)
         {
-            var k = await _context.Kelas.Include(x => x.SiswaList).FirstOrDefaultAsync(x => x.IdKelas == id);
+            var k = await _context.Kelas
+                .Include(x => x.SiswaList)
+                .Include(x => x.PenugasanList)
+                .FirstOrDefaultAsync(x => x.IdKelas == id);
             if (k == null) return NotFound();
 
             if (k.SiswaList.Any())
             {
-                TempData["ErrorMessage"] = $"Kelas {k.NamaKelas} tidak dapat dihapus karena masih memiliki {k.SiswaList.Count} siswa terdaftar.";
-            }
-            else
-            {
-                _context.Kelas.Remove(k);
-                await _context.SaveChangesAsync();
-                TempData["SuccessMessage"] = $"Kelas {k.NamaKelas} berhasil dihapus.";
+                TempData["ErrorMessage"] = $"Kelas {k.NamaKelas} tidak dapat dihapus karena masih memiliki {k.SiswaList.Count} siswa aktif.";
+                return RedirectToAction(nameof(Kelas));
             }
 
+            int userId = GetCurrentUserId();
+            foreach (var p in k.PenugasanList)
+            {
+                _context.SoftDelete(p, userId);
+            }
+
+            k.IdWaliKelas = null;
+            k.Status = "Nonaktif";
+            _context.SoftDelete(k, userId);
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Kelas {k.NamaKelas} berhasil dihapus (soft delete).";
             return RedirectToAction(nameof(Kelas));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> RestoreKelas(int id)
+        {
+            var k = await _context.Kelas.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.IdKelas == id);
+            if (k == null) return NotFound();
+
+            _context.RestoreSoftDeleted(k);
+            k.Status = "Aktif";
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Kelas {k.NamaKelas} berhasil dipulihkan.";
+            return RedirectToAction(nameof(Kelas), new { showDeleted = true });
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> HardDeleteKelas(int id)
+        {
+            var k = await _context.Kelas.IgnoreQueryFilters()
+                .Include(x => x.SiswaList)
+                .Include(x => x.PenugasanList)
+                .FirstOrDefaultAsync(x => x.IdKelas == id);
+            if (k == null) return NotFound();
+
+            if (!k.IsDeleted)
+            {
+                TempData["ErrorMessage"] = "Hapus kelas terlebih dahulu (soft delete) sebelum menghapus permanen.";
+                return RedirectToAction(nameof(Kelas));
+            }
+
+            if (k.SiswaList.Any())
+            {
+                TempData["ErrorMessage"] = $"Kelas {k.NamaKelas} tidak dapat dihapus permanen karena masih dirujuk oleh {k.SiswaList.Count} data siswa (termasuk data siswa di arsip). Hapus permanen siswa terkait terlebih dahulu.";
+                return RedirectToAction(nameof(Kelas), new { showDeleted = true });
+            }
+
+            _context.HardDeleteRange(k.PenugasanList);
+            _context.HardDelete(k);
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Kelas {k.NamaKelas} berhasil dihapus permanen dari database.";
+            return RedirectToAction(nameof(Kelas), new { showDeleted = true });
         }
 
         // ==================== BOBOT NILAI (FR-08) ====================
@@ -916,6 +1233,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
                     IdMapel = m.IdMapel,
                     KodeMapel = m.KodeMapel,
                     NamaMapel = m.NamaMapel,
+                    BobotKehadiran = m.BobotNilaiList.FirstOrDefault(b => b.KomponenNilai?.NamaKomponen == "Kehadiran")?.Persentase ?? 0m,
                     BobotHarian = m.BobotNilaiList.FirstOrDefault(b => b.KomponenNilai?.NamaKomponen == "Harian")?.Persentase ?? 30m,
                     BobotUTS = m.BobotNilaiList.FirstOrDefault(b => b.KomponenNilai?.NamaKomponen == "UTS")?.Persentase ?? 30m,
                     BobotUAS = m.BobotNilaiList.FirstOrDefault(b => b.KomponenNilai?.NamaKomponen == "UAS")?.Persentase ?? 40m
@@ -941,6 +1259,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
                 IdMapel = m.IdMapel,
                 KodeMapel = m.KodeMapel,
                 NamaMapel = m.NamaMapel,
+                BobotKehadiran = m.BobotNilaiList.FirstOrDefault(b => b.KomponenNilai?.NamaKomponen == "Kehadiran")?.Persentase ?? 0m,
                 BobotHarian = m.BobotNilaiList.FirstOrDefault(b => b.KomponenNilai?.NamaKomponen == "Harian")?.Persentase ?? 30m,
                 BobotUTS = m.BobotNilaiList.FirstOrDefault(b => b.KomponenNilai?.NamaKomponen == "UTS")?.Persentase ?? 30m,
                 BobotUAS = m.BobotNilaiList.FirstOrDefault(b => b.KomponenNilai?.NamaKomponen == "UAS")?.Persentase ?? 40m
@@ -953,41 +1272,91 @@ namespace SistemInformasiNilaiAkademik.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> EditBobot(BobotMapelViewModel model)
         {
-            decimal total = model.BobotHarian + model.BobotUTS + model.BobotUAS;
+            decimal total = model.BobotKehadiran + model.BobotHarian + model.BobotUTS + model.BobotUAS;
             if (total != 100m)
             {
-                ModelState.AddModelError(string.Empty, $"Total bobot harus tepat 100%. Saat ini: {total}% (Harian {model.BobotHarian}%, UTS {model.BobotUTS}%, UAS {model.BobotUAS}%)");
+                ModelState.AddModelError(string.Empty, $"Total bobot harus tepat 100%. Saat ini: {total}% (Kehadiran {model.BobotKehadiran}%, Harian {model.BobotHarian}%, UTS {model.BobotUTS}%, UAS {model.BobotUAS}%)");
                 return View(model);
+            }
+
+            var kompKehadiran = await _context.KomponenNilai.FirstOrDefaultAsync(k => k.NamaKomponen == "Kehadiran");
+            if (kompKehadiran == null)
+            {
+                kompKehadiran = new KomponenNilai
+                {
+                    NamaKomponen = "Kehadiran",
+                    JenisPenilaian = "Kehadiran / Presensi Siswa",
+                    BobotDefault = 0m
+                };
+                _context.KomponenNilai.Add(kompKehadiran);
+                await _context.SaveChangesAsync();
             }
 
             var kompHarian = await _context.KomponenNilai.FirstAsync(k => k.NamaKomponen == "Harian");
             var kompUTS = await _context.KomponenNilai.FirstAsync(k => k.NamaKomponen == "UTS");
             var kompUAS = await _context.KomponenNilai.FirstAsync(k => k.NamaKomponen == "UAS");
 
-            var bobots = await _context.BobotNilai.Where(b => b.IdMapel == model.IdMapel).ToListAsync();
+            var bobots = await _context.BobotNilai.IgnoreQueryFilters().Where(b => b.IdMapel == model.IdMapel).ToListAsync();
+
+            var bKehadiran = bobots.FirstOrDefault(b => b.IdKomponen == kompKehadiran.IdKomponen);
+            if (bKehadiran != null)
+            {
+                _context.RestoreSoftDeleted(bKehadiran);
+                bKehadiran.Persentase = model.BobotKehadiran;
+            }
+            else _context.BobotNilai.Add(new BobotNilai { IdMapel = model.IdMapel, IdKomponen = kompKehadiran.IdKomponen, Persentase = model.BobotKehadiran });
 
             var bHarian = bobots.FirstOrDefault(b => b.IdKomponen == kompHarian.IdKomponen);
-            if (bHarian != null) bHarian.Persentase = model.BobotHarian;
+            if (bHarian != null)
+            {
+                _context.RestoreSoftDeleted(bHarian);
+                bHarian.Persentase = model.BobotHarian;
+            }
             else _context.BobotNilai.Add(new BobotNilai { IdMapel = model.IdMapel, IdKomponen = kompHarian.IdKomponen, Persentase = model.BobotHarian });
 
             var bUTS = bobots.FirstOrDefault(b => b.IdKomponen == kompUTS.IdKomponen);
-            if (bUTS != null) bUTS.Persentase = model.BobotUTS;
+            if (bUTS != null)
+            {
+                _context.RestoreSoftDeleted(bUTS);
+                bUTS.Persentase = model.BobotUTS;
+            }
             else _context.BobotNilai.Add(new BobotNilai { IdMapel = model.IdMapel, IdKomponen = kompUTS.IdKomponen, Persentase = model.BobotUTS });
 
             var bUAS = bobots.FirstOrDefault(b => b.IdKomponen == kompUAS.IdKomponen);
-            if (bUAS != null) bUAS.Persentase = model.BobotUAS;
+            if (bUAS != null)
+            {
+                _context.RestoreSoftDeleted(bUAS);
+                bUAS.Persentase = model.BobotUAS;
+            }
             else _context.BobotNilai.Add(new BobotNilai { IdMapel = model.IdMapel, IdKomponen = kompUAS.IdKomponen, Persentase = model.BobotUAS });
 
             await _context.SaveChangesAsync();
 
-            TempData["SuccessMessage"] = $"Bobot penilaian mapel {model.NamaMapel} berhasil diperbarui (Harian {model.BobotHarian}%, UTS {model.BobotUTS}%, UAS {model.BobotUAS}%).";
+            // Hitung ulang rekap pada periode aktif untuk mapel ini
+            var periodeAktif = await _context.PeriodeAkademik.FirstOrDefaultAsync(p => p.Status == "Aktif");
+            if (periodeAktif != null)
+            {
+                var siswaIds = await _context.RekapNilai
+                    .Where(r => r.IdMapel == model.IdMapel && r.IdPeriode == periodeAktif.IdPeriode)
+                    .Select(r => r.IdSiswa)
+                    .Distinct()
+                    .ToListAsync();
+                foreach (var sId in siswaIds)
+                {
+                    await _nilaiService.HitungDanSimpanRekapAsync(sId, model.IdMapel, periodeAktif.IdPeriode);
+                }
+            }
+
+            TempData["SuccessMessage"] = $"Bobot penilaian mapel {model.NamaMapel} berhasil diperbarui (Kehadiran {model.BobotKehadiran}%, Harian {model.BobotHarian}%, UTS {model.BobotUTS}%, UAS {model.BobotUAS}%).";
             return RedirectToAction(nameof(Bobot));
         }
 
         // ==================== PENUGASAN MENGAJAR ====================
-        public async Task<IActionResult> Penugasan(int? kelasId, int? guruId)
+        public async Task<IActionResult> Penugasan(int? kelasId, int? guruId, bool showDeleted = false)
         {
-            var query = _context.PenugasanMengajar
+            var query = (showDeleted
+                    ? _context.PenugasanMengajar.IgnoreQueryFilters().Where(p => p.IsDeleted)
+                    : _context.PenugasanMengajar.AsQueryable())
                 .Include(p => p.Guru)
                 .Include(p => p.Mapel)
                 .Include(p => p.Kelas)
@@ -1002,6 +1371,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
 
             ViewBag.KelasList = new SelectList(await _context.Kelas.OrderBy(k => k.NamaKelas).ToListAsync(), "IdKelas", "NamaKelas", kelasId);
             ViewBag.GuruList = new SelectList(await _context.Guru.OrderBy(g => g.Nama).ToListAsync(), "IdGuru", "Nama", guruId);
+            ViewBag.ShowDeleted = showDeleted;
 
             var list = await query.OrderBy(p => p.Kelas!.NamaKelas).ThenBy(p => p.Mapel!.KodeMapel).ToListAsync();
             return View(list);
@@ -1014,12 +1384,9 @@ namespace SistemInformasiNilaiAkademik.Controllers
                                ?? await _context.PeriodeAkademik.OrderByDescending(p => p.IdPeriode).FirstOrDefaultAsync();
             var model = new PenugasanFormViewModel
             {
-                GuruList = new SelectList(await _context.Guru.Where(g => g.Status == "Aktif").OrderBy(g => g.Nama).ToListAsync(), "IdGuru", "Nama"),
-                MapelList = new SelectList(await _context.Mapel.Where(m => m.Status == "Aktif").OrderBy(m => m.NamaMapel).ToListAsync(), "IdMapel", "NamaMapel"),
-                KelasList = new SelectList(await _context.Kelas.Where(k => k.Status == "Aktif").OrderBy(k => k.NamaKelas).ToListAsync(), "IdKelas", "NamaKelas"),
-                IdPeriode = periodeAktif?.IdPeriode ?? 0,
-                PeriodeList = new SelectList(await _context.PeriodeAkademik.OrderByDescending(p => p.IdPeriode).ToListAsync(), "IdPeriode", "NamaPeriode", periodeAktif?.IdPeriode)
+                IdPeriode = periodeAktif?.IdPeriode ?? 0
             };
+            await PopulatePenugasanSelectListsAsync(model);
             return View(model);
         }
 
@@ -1027,33 +1394,166 @@ namespace SistemInformasiNilaiAkademik.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> CreatePenugasan(PenugasanFormViewModel model)
         {
-            if (await _context.PenugasanMengajar.AnyAsync(p => p.IdGuru == model.IdGuru && p.IdMapel == model.IdMapel && p.IdKelas == model.IdKelas && p.IdPeriode == model.IdPeriode))
-            {
-                ModelState.AddModelError(string.Empty, "Penugasan guru ini untuk kelas dan mapel tersebut sudah ada.");
-            }
+            await ValidatePenugasanAsync(model);
 
             if (!ModelState.IsValid)
             {
-                model.GuruList = new SelectList(await _context.Guru.Where(g => g.Status == "Aktif").OrderBy(g => g.Nama).ToListAsync(), "IdGuru", "Nama", model.IdGuru);
-                model.MapelList = new SelectList(await _context.Mapel.Where(m => m.Status == "Aktif").OrderBy(m => m.NamaMapel).ToListAsync(), "IdMapel", "NamaMapel", model.IdMapel);
-                model.KelasList = new SelectList(await _context.Kelas.Where(k => k.Status == "Aktif").OrderBy(k => k.NamaKelas).ToListAsync(), "IdKelas", "NamaKelas", model.IdKelas);
-                model.PeriodeList = new SelectList(await _context.PeriodeAkademik.OrderByDescending(p => p.IdPeriode).ToListAsync(), "IdPeriode", "NamaPeriode", model.IdPeriode);
+                await PopulatePenugasanSelectListsAsync(model);
                 return View(model);
             }
 
-            var penugasan = new PenugasanMengajar
-            {
-                IdGuru = model.IdGuru,
-                IdMapel = model.IdMapel,
-                IdKelas = model.IdKelas,
-                IdPeriode = model.IdPeriode
-            };
+            // Jika penugasan identik pernah di-soft-delete, pulihkan baris yang sama agar tidak menabrak unique index
+            var softDeletedMatch = await _context.PenugasanMengajar
+                .IgnoreQueryFilters()
+                .FirstOrDefaultAsync(p =>
+                    p.IsDeleted &&
+                    p.IdGuru == model.IdGuru &&
+                    p.IdMapel == model.IdMapel &&
+                    p.IdKelas == model.IdKelas &&
+                    p.IdPeriode == model.IdPeriode);
 
-            _context.PenugasanMengajar.Add(penugasan);
+            if (softDeletedMatch != null)
+            {
+                _context.RestoreSoftDeleted(softDeletedMatch);
+            }
+            else
+            {
+                _context.PenugasanMengajar.Add(new PenugasanMengajar
+                {
+                    IdGuru = model.IdGuru,
+                    IdMapel = model.IdMapel,
+                    IdKelas = model.IdKelas,
+                    IdPeriode = model.IdPeriode
+                });
+            }
+
             await _context.SaveChangesAsync();
 
             TempData["SuccessMessage"] = "Penugasan mengajar berhasil ditambahkan.";
             return RedirectToAction(nameof(Penugasan));
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> EditPenugasan(int id)
+        {
+            var penugasan = await _context.PenugasanMengajar.FindAsync(id);
+            if (penugasan == null) return NotFound();
+
+            var model = new PenugasanFormViewModel
+            {
+                IdPenugasan = penugasan.IdPenugasan,
+                IdGuru = penugasan.IdGuru,
+                IdMapel = penugasan.IdMapel,
+                IdKelas = penugasan.IdKelas,
+                IdPeriode = penugasan.IdPeriode
+            };
+
+            await PopulatePenugasanSelectListsAsync(model);
+            return View(model);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> EditPenugasan(int id, PenugasanFormViewModel model)
+        {
+            if (id != model.IdPenugasan) return NotFound();
+
+            var penugasan = await _context.PenugasanMengajar.FindAsync(id);
+            if (penugasan == null) return NotFound();
+
+            await ValidatePenugasanAsync(model, excludePenugasanId: id);
+
+            if (!ModelState.IsValid)
+            {
+                await PopulatePenugasanSelectListsAsync(model);
+                return View(model);
+            }
+
+            var softDeletedMatch = await _context.PenugasanMengajar
+                .IgnoreQueryFilters()
+                .FirstOrDefaultAsync(p =>
+                    p.IsDeleted &&
+                    p.IdPenugasan != id &&
+                    p.IdGuru == model.IdGuru &&
+                    p.IdMapel == model.IdMapel &&
+                    p.IdKelas == model.IdKelas &&
+                    p.IdPeriode == model.IdPeriode);
+
+            if (softDeletedMatch != null)
+            {
+                _context.SoftDelete(penugasan, GetCurrentUserId());
+                _context.RestoreSoftDeleted(softDeletedMatch);
+            }
+            else
+            {
+                penugasan.IdGuru = model.IdGuru;
+                penugasan.IdMapel = model.IdMapel;
+                penugasan.IdKelas = model.IdKelas;
+                penugasan.IdPeriode = model.IdPeriode;
+                _context.PenugasanMengajar.Update(penugasan);
+            }
+
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = "Penugasan mengajar berhasil diperbarui.";
+            return RedirectToAction(nameof(Penugasan));
+        }
+
+        private async Task ValidatePenugasanAsync(PenugasanFormViewModel model, int? excludePenugasanId = null)
+        {
+            if (!await _context.Guru.AnyAsync(g => g.IdGuru == model.IdGuru))
+            {
+                ModelState.AddModelError(nameof(model.IdGuru), "Guru pengajar yang dipilih tidak ditemukan.");
+            }
+
+            if (!await _context.Mapel.AnyAsync(m => m.IdMapel == model.IdMapel))
+            {
+                ModelState.AddModelError(nameof(model.IdMapel), "Mata pelajaran yang dipilih tidak ditemukan.");
+            }
+
+            if (!await _context.Kelas.AnyAsync(k => k.IdKelas == model.IdKelas))
+            {
+                ModelState.AddModelError(nameof(model.IdKelas), "Kelas yang dipilih tidak ditemukan.");
+            }
+
+            if (!await _context.PeriodeAkademik.AnyAsync(p => p.IdPeriode == model.IdPeriode))
+            {
+                ModelState.AddModelError(nameof(model.IdPeriode), "Periode akademik yang dipilih tidak ditemukan.");
+            }
+
+            if (await _context.PenugasanMengajar.AnyAsync(p =>
+                    (!excludePenugasanId.HasValue || p.IdPenugasan != excludePenugasanId.Value) &&
+                    p.IdGuru == model.IdGuru &&
+                    p.IdMapel == model.IdMapel &&
+                    p.IdKelas == model.IdKelas &&
+                    p.IdPeriode == model.IdPeriode))
+            {
+                ModelState.AddModelError(string.Empty, "Penugasan guru ini untuk kelas, mata pelajaran, dan periode tersebut sudah ada.");
+            }
+        }
+
+        private async Task PopulatePenugasanSelectListsAsync(PenugasanFormViewModel model)
+        {
+            var guruList = await _context.Guru
+                .Where(g => g.Status == "Aktif" || g.IdGuru == model.IdGuru)
+                .OrderBy(g => g.Nama)
+                .ToListAsync();
+            var mapelList = await _context.Mapel
+                .Where(m => m.Status == "Aktif" || m.IdMapel == model.IdMapel)
+                .OrderBy(m => m.NamaMapel)
+                .ToListAsync();
+            var kelasList = await _context.Kelas
+                .Where(k => k.Status == "Aktif" || k.IdKelas == model.IdKelas)
+                .OrderBy(k => k.NamaKelas)
+                .ToListAsync();
+            var periodeList = await _context.PeriodeAkademik
+                .OrderByDescending(p => p.IdPeriode)
+                .ToListAsync();
+
+            model.GuruList = new SelectList(guruList, "IdGuru", "Nama", model.IdGuru);
+            model.MapelList = new SelectList(mapelList, "IdMapel", "NamaMapel", model.IdMapel);
+            model.KelasList = new SelectList(kelasList, "IdKelas", "NamaKelas", model.IdKelas);
+            model.PeriodeList = new SelectList(periodeList, "IdPeriode", "NamaPeriode", model.IdPeriode);
         }
 
         [HttpPost]
@@ -1063,23 +1563,71 @@ namespace SistemInformasiNilaiAkademik.Controllers
             var p = await _context.PenugasanMengajar.FindAsync(id);
             if (p != null)
             {
-                _context.PenugasanMengajar.Remove(p);
+                _context.SoftDelete(p, GetCurrentUserId());
                 await _context.SaveChangesAsync();
-                TempData["SuccessMessage"] = "Penugasan berhasil dihapus.";
+                TempData["SuccessMessage"] = "Penugasan berhasil dihapus (soft delete).";
             }
             return RedirectToAction(nameof(Penugasan));
         }
 
-        // ==================== MANAJEMEN PENGGUNA ====================
-        public async Task<IActionResult> Pengguna()
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> RestorePenugasan(int id)
         {
-            var list = await _context.Pengguna
+            var p = await _context.PenugasanMengajar.IgnoreQueryFilters()
+                .Include(x => x.Guru)
+                .Include(x => x.Mapel)
+                .Include(x => x.Kelas)
+                .Include(x => x.Periode)
+                .FirstOrDefaultAsync(x => x.IdPenugasan == id);
+            if (p == null) return NotFound();
+
+            if (p.Guru?.IsDeleted == true || p.Mapel?.IsDeleted == true || p.Kelas?.IsDeleted == true || p.Periode?.IsDeleted == true)
+            {
+                TempData["ErrorMessage"] = "Penugasan tidak dapat dipulihkan karena guru, mapel, kelas, atau periode terkait masih berstatus terhapus.";
+                return RedirectToAction(nameof(Penugasan), new { showDeleted = true });
+            }
+
+            _context.RestoreSoftDeleted(p);
+            await _context.SaveChangesAsync();
+            TempData["SuccessMessage"] = "Penugasan mengajar berhasil dipulihkan.";
+            return RedirectToAction(nameof(Penugasan), new { showDeleted = true });
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> HardDeletePenugasan(int id)
+        {
+            var p = await _context.PenugasanMengajar.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.IdPenugasan == id);
+            if (p == null) return NotFound();
+
+            if (!p.IsDeleted)
+            {
+                TempData["ErrorMessage"] = "Hapus penugasan terlebih dahulu (soft delete) sebelum menghapus permanen.";
+                return RedirectToAction(nameof(Penugasan));
+            }
+
+            _context.HardDelete(p);
+            await _context.SaveChangesAsync();
+            TempData["SuccessMessage"] = "Penugasan mengajar berhasil dihapus permanen dari database.";
+            return RedirectToAction(nameof(Penugasan), new { showDeleted = true });
+        }
+
+        // ==================== MANAJEMEN PENGGUNA ====================
+        public async Task<IActionResult> Pengguna(bool showDeleted = false)
+        {
+            var query = showDeleted
+                ? _context.Pengguna.IgnoreQueryFilters().Where(p => p.IsDeleted)
+                : _context.Pengguna.AsQueryable();
+
+            var list = await query
                 .Include(p => p.Role)
                 .Include(p => p.Guru)
                 .OrderBy(p => p.Role!.NamaRole)
                 .ThenBy(p => p.Nama)
                 .ToListAsync();
 
+            ViewBag.ShowDeleted = showDeleted;
             return View(list);
         }
 
@@ -1102,10 +1650,17 @@ namespace SistemInformasiNilaiAkademik.Controllers
             model.Nama = model.Nama?.Trim() ?? string.Empty;
             model.NipNrg = model.NipNrg?.Trim();
 
-            if (!string.IsNullOrWhiteSpace(model.Username) &&
-                await _context.Pengguna.AnyAsync(p => p.Username.ToLower() == model.Username.ToLower()))
+            if (!string.IsNullOrWhiteSpace(model.Username))
             {
-                ModelState.AddModelError("Username", "Username sudah digunakan.");
+                var existingUser = await _context.Pengguna
+                    .IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(p => p.Username.ToLower() == model.Username.ToLower());
+                if (existingUser != null)
+                {
+                    ModelState.AddModelError("Username", existingUser.IsDeleted
+                        ? "Username sudah terdaftar pada akun terhapus. Pulihkan akun lama jika ingin menggunakannya kembali."
+                        : "Username sudah digunakan.");
+                }
             }
 
             if (string.IsNullOrWhiteSpace(model.Password))
@@ -1133,7 +1688,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
             }
 
             if (role != null && RequiresGuruProfile(role.NamaRole) && !string.IsNullOrWhiteSpace(model.NipNrg) &&
-                await _context.Guru.AnyAsync(g => g.NipNrg.ToLower() == model.NipNrg.ToLower()))
+                await _context.Guru.IgnoreQueryFilters().AnyAsync(g => g.NipNrg.ToLower() == model.NipNrg.ToLower()))
             {
                 ModelState.AddModelError(nameof(model.NipNrg), "NIP/NRG sudah digunakan oleh akun guru lain.");
             }
@@ -1212,7 +1767,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
             model.Username = model.Username?.Trim() ?? string.Empty;
             model.NipNrg = model.NipNrg?.Trim();
 
-            if (!string.IsNullOrWhiteSpace(model.Username) && await _context.Pengguna.AnyAsync(p =>
+            if (!string.IsNullOrWhiteSpace(model.Username) && await _context.Pengguna.IgnoreQueryFilters().AnyAsync(p =>
                     p.IdPengguna != id && p.Username.ToLower() == model.Username.ToLower()))
             {
                 ModelState.AddModelError(nameof(model.Username), "Username sudah digunakan oleh akun lain.");
@@ -1247,7 +1802,7 @@ namespace SistemInformasiNilaiAkademik.Controllers
             }
 
             if (role != null && RequiresGuruProfile(role.NamaRole) && !string.IsNullOrWhiteSpace(model.NipNrg) &&
-                await _context.Guru.AnyAsync(g => g.NipNrg.ToLower() == model.NipNrg.ToLower() &&
+                await _context.Guru.IgnoreQueryFilters().AnyAsync(g => g.NipNrg.ToLower() == model.NipNrg.ToLower() &&
                     (pengguna.Guru == null || g.IdGuru != pengguna.Guru.IdGuru)))
             {
                 ModelState.AddModelError(nameof(model.NipNrg), "NIP/NRG sudah digunakan oleh akun guru lain.");
@@ -1300,11 +1855,15 @@ namespace SistemInformasiNilaiAkademik.Controllers
             var pengguna = await _context.Pengguna
                 .Include(p => p.Role)
                 .Include(p => p.Guru)
+                    .ThenInclude(g => g!.KelasWali)
+                .Include(p => p.Guru)
+                    .ThenInclude(g => g!.PenugasanList)
                 .FirstOrDefaultAsync(p => p.IdPengguna == id);
 
             if (pengguna == null) return NotFound();
 
-            if (pengguna.IdPengguna == GetCurrentUserId())
+            int currentUserId = GetCurrentUserId();
+            if (pengguna.IdPengguna == currentUserId)
             {
                 TempData["ErrorMessage"] = "Akun administrator yang sedang digunakan tidak dapat dihapus.";
                 return RedirectToAction(nameof(Pengguna));
@@ -1318,33 +1877,96 @@ namespace SistemInformasiNilaiAkademik.Controllers
 
             if (pengguna.Guru != null)
             {
-                var guruId = pengguna.Guru.IdGuru;
-                var memilikiRiwayatAkademik = await _context.Kelas.AnyAsync(k => k.IdWaliKelas == guruId) ||
-                    await _context.PenugasanMengajar.AnyAsync(p => p.IdGuru == guruId) ||
-                    await _context.Nilai.AnyAsync(n => n.IdGuruPenginput == guruId);
-
-                if (memilikiRiwayatAkademik)
+                if (pengguna.Guru.KelasWali != null)
                 {
-                    TempData["ErrorMessage"] = $"Akun {pengguna.Username} memiliki riwayat atau penugasan akademik. Nonaktifkan akun agar data tetap terjaga.";
-                    return RedirectToAction(nameof(Pengguna));
+                    pengguna.Guru.KelasWali.IdWaliKelas = null;
                 }
+
+                foreach (var penugasan in pengguna.Guru.PenugasanList)
+                {
+                    _context.SoftDelete(penugasan, currentUserId);
+                }
+
+                pengguna.Guru.Status = "Nonaktif";
+                _context.SoftDelete(pengguna.Guru, currentUserId);
             }
 
-            if (await _context.LogPerubahanNilai.AnyAsync(l => l.IdPengguna == id))
+            pengguna.Status = "Nonaktif";
+            _context.SoftDelete(pengguna, currentUserId);
+            await _context.SaveChangesAsync();
+
+            TempData["SuccessMessage"] = $"Akun {pengguna.Username} berhasil dihapus (soft delete).";
+            return RedirectToAction(nameof(Pengguna));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> RestorePengguna(int id)
+        {
+            var pengguna = await _context.Pengguna.IgnoreQueryFilters()
+                .Include(p => p.Guru)
+                .FirstOrDefaultAsync(p => p.IdPengguna == id);
+
+            if (pengguna == null) return NotFound();
+
+            _context.RestoreSoftDeleted(pengguna);
+            pengguna.Status = "Aktif";
+
+            if (pengguna.Guru != null)
             {
-                TempData["ErrorMessage"] = $"Akun {pengguna.Username} tercatat pada riwayat perubahan nilai dan tidak dapat dihapus.";
+                _context.RestoreSoftDeleted(pengguna.Guru);
+                pengguna.Guru.Status = "Aktif";
+            }
+
+            await _context.SaveChangesAsync();
+            TempData["SuccessMessage"] = $"Akun {pengguna.Username} berhasil dipulihkan.";
+            return RedirectToAction(nameof(Pengguna), new { showDeleted = true });
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> HardDeletePengguna(int id)
+        {
+            var pengguna = await _context.Pengguna.IgnoreQueryFilters()
+                .Include(p => p.Guru)
+                    .ThenInclude(g => g!.PenugasanList)
+                .Include(p => p.Guru)
+                    .ThenInclude(g => g!.NilaiDiinputList)
+                .Include(p => p.Guru)
+                    .ThenInclude(g => g!.KehadiranList)
+                .Include(p => p.Guru)
+                    .ThenInclude(g => g!.KelasWali)
+                .FirstOrDefaultAsync(p => p.IdPengguna == id);
+            if (pengguna == null) return NotFound();
+
+            if (!pengguna.IsDeleted)
+            {
+                TempData["ErrorMessage"] = "Hapus akun pengguna terlebih dahulu (soft delete) sebelum menghapus permanen.";
                 return RedirectToAction(nameof(Pengguna));
+            }
+
+            if (await _context.LogPerubahanNilai.IgnoreQueryFilters().AnyAsync(l => l.IdPengguna == id) ||
+                (pengguna.Guru != null && (pengguna.Guru.NilaiDiinputList.Any() || pengguna.Guru.KehadiranList.Any())))
+            {
+                TempData["ErrorMessage"] = $"Akun {pengguna.Username} tidak dapat dihapus permanen karena tercatat pada riwayat audit, nilai, atau kehadiran siswa.";
+                return RedirectToAction(nameof(Pengguna), new { showDeleted = true });
             }
 
             if (pengguna.Guru != null)
             {
-                _context.Guru.Remove(pengguna.Guru);
+                if (pengguna.Guru.KelasWali != null)
+                {
+                    pengguna.Guru.KelasWali.IdWaliKelas = null;
+                }
+                _context.HardDeleteRange(pengguna.Guru.PenugasanList);
+                _context.HardDelete(pengguna.Guru);
             }
-            _context.Pengguna.Remove(pengguna);
+
+            _context.HardDelete(pengguna);
             await _context.SaveChangesAsync();
 
-            TempData["SuccessMessage"] = $"Akun {pengguna.Username} berhasil dihapus.";
-            return RedirectToAction(nameof(Pengguna));
+            TempData["SuccessMessage"] = $"Akun {pengguna.Username} berhasil dihapus permanen dari database.";
+            return RedirectToAction(nameof(Pengguna), new { showDeleted = true });
         }
 
         [HttpPost]

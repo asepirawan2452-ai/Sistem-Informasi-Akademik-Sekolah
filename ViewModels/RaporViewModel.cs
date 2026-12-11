@@ -33,6 +33,7 @@ namespace SistemInformasiNilaiAkademik.ViewModels
         public int No { get; set; }
         public string KodeMapel { get; set; } = string.Empty;
         public string NamaMapel { get; set; } = string.Empty;
+        public decimal NilaiKehadiran { get; set; }
         public decimal NilaiHarian { get; set; }
         public int JumlahTugas { get; set; } = 0;
         public string RincianTugas { get; set; } = string.Empty;

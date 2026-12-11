@@ -1,6 +1,6 @@
 @model SistemInformasiNilaiAkademik.ViewModels.GuruDashboardViewModel
 @{
-    ViewData["Title"] = "Dashboard Guru";
+    ViewData["Title"] = "Dashboard";
 }
 
 <!-- Top Section: Emerald Promo Card + Stats Grid -->
@@ -19,7 +19,10 @@
                 </p>
             </div>
             <div class="d-flex flex-wrap gap-2 pt-2">
-                <a asp-action="InputNilai" class="btn btn-light fw-bold" style="border-radius: 12px; color: #005743;">
+                <a asp-action="DaftarHadir" class="btn btn-light fw-bold" style="border-radius: 12px; color: #005743;">
+                    Daftar Hadir
+                </a>
+                <a asp-action="InputNilai" class="btn btn-outline-light" style="border-radius: 12px;">
                     + Input Nilai Siswa
                 </a>
                 <a asp-action="RekapNilai" class="btn btn-outline-light" style="border-radius: 12px;">

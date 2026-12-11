@@ -1,16 +1,30 @@
 @model SistemInformasiNilaiAkademik.ViewModels.PeriodeAkademikAdminViewModel
 @{
     ViewData["Title"] = "Periode Akademik";
+    bool showDeleted = ViewBag.ShowDeleted == true;
 }
 
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
     <div>
-        <h3 class="fw-bold mb-1">Periode Akademik</h3>
+        <h3 class="fw-bold mb-1">Periode Akademik @(showDeleted ? "(Data Terhapus)" : "")</h3>
         <p class="text-muted small mb-0">Tentukan semester yang sedang berjalan untuk input nilai, rekap, grafik, dan rapor.</p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        @if (showDeleted)
+        {
+            <a asp-action="PeriodeAkademik" class="btn btn-nev-outline">&larr; Kembali ke Data Aktif</a>
+        }
+        else
+        {
+            <a asp-action="PeriodeAkademik" asp-route-showDeleted="true" class="btn btn-nev-outline">Data Terhapus</a>
+        }
     </div>
 </div>
 
-<div asp-validation-summary="All" class="alert alert-nev alert-nev-danger"></div>
+@if (!ViewData.ModelState.IsValid)
+{
+    <div asp-validation-summary="All" class="alert alert-nev alert-nev-danger"></div>
+}
 
 <div class="row g-4">
     <div class="col-lg-5">
@@ -118,18 +132,51 @@
                             </span>
                         </td>
                         <td class="text-end">
-                            @if (periode.Status != "Aktif")
-                            {
-                                <form asp-action="AktifkanPeriodeAkademik" method="post" class="d-inline" onsubmit="return confirm('Aktifkan @periode.NamaPeriode untuk seluruh sistem?');">
-                                    @Html.AntiForgeryToken()
-                                    <input type="hidden" name="id" value="@periode.IdPeriode" />
-                                    <button type="submit" class="btn btn-sm btn-nev-primary">Jadikan Aktif</button>
-                                </form>
-                            }
-                            else
-                            {
-                                <span class="text-muted small">Sedang digunakan</span>
-                            }
+                            <div class="d-inline-flex flex-wrap justify-content-end gap-1">
+                                @if (showDeleted)
+                                {
+                                    <form asp-action="RestorePeriodeAkademik" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="id" value="@periode.IdPeriode" />
+                                        <button type="submit" class="btn btn-sm btn-nev-success py-1 px-2">Pulihkan</button>
+                                    </form>
+                                    <form asp-action="HardDeletePeriodeAkademik" method="post" class="d-inline"
+                                          data-swal-confirm="PERHATIAN: Hapus permanen periode @periode.NamaPeriode beserta data terkait di periode tersebut dari database? Tindakan ini tidak dapat dibatalkan."
+                                          data-swal-title="Hapus Permanen"
+                                          data-swal-icon="warning"
+                                          data-swal-confirm-text="Ya, Hapus Permanen">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="id" value="@periode.IdPeriode" />
+                                        <button type="submit" class="btn btn-sm btn-nev-danger py-1 px-2">Hapus Permanen</button>
+                                    </form>
+                                }
+                                else if (periode.Status != "Aktif")
+                                {
+                                    <form asp-action="AktifkanPeriodeAkademik" method="post" class="d-inline"
+                                          data-swal-confirm="Aktifkan @periode.NamaPeriode untuk seluruh sistem?"
+                                          data-swal-title="Aktifkan Periode"
+                                          data-swal-icon="question"
+                                          data-swal-confirm-text="Ya, Aktifkan"
+                                          data-swal-confirm-color="#005743">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="id" value="@periode.IdPeriode" />
+                                        <button type="submit" class="btn btn-sm btn-nev-primary py-1 px-2">Jadikan Aktif</button>
+                                    </form>
+                                    <form asp-action="DeletePeriodeAkademik" method="post" class="d-inline"
+                                          data-swal-confirm="Hapus periode @periode.NamaPeriode? Data akan dipindahkan ke arsip terhapus (soft delete)."
+                                          data-swal-title="Konfirmasi Hapus"
+                                          data-swal-icon="warning"
+                                          data-swal-confirm-text="Ya, Hapus">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="id" value="@periode.IdPeriode" />
+                                        <button type="submit" class="btn btn-sm btn-nev-danger py-1 px-2">Hapus</button>
+                                    </form>
+                                }
+                                else
+                                {
+                                    <span class="text-muted small">Sedang digunakan</span>
+                                }
+                            </div>
                         </td>
                     </tr>
                 }

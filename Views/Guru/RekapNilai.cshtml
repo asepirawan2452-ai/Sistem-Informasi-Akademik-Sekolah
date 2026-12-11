@@ -4,6 +4,10 @@
     var nilaiRecords = ViewBag.NilaiRecords as List<SistemInformasiNilaiAkademik.Models.Nilai> ?? new();
     var rekapRecords = ViewBag.RekapRecords as List<SistemInformasiNilaiAkademik.Models.RekapNilai> ?? new();
     var daftarNamaTugas = ViewBag.DaftarNamaTugas as List<string> ?? new();
+    decimal bKehadiran = ViewBag.BobotKehadiran is decimal bk ? bk : 0m;
+    decimal bHarian = ViewBag.BobotHarian is decimal bh ? bh : 30m;
+    decimal bUTS = ViewBag.BobotUTS is decimal bu ? bu : 30m;
+    decimal bUAS = ViewBag.BobotUAS is decimal ba ? ba : 40m;
 }
 
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
@@ -43,9 +47,10 @@
                     {
                         <th colspan="@daftarNamaTugas.Count" class="text-center bg-light">Rincian Tugas Harian</th>
                     }
-                    <th rowspan="2" class="align-middle text-center" style="background-color: var(--primary-light); color: var(--primary-color);">Rerata Harian (30%)</th>
-                    <th rowspan="2" class="align-middle text-center">UTS (30%)</th>
-                    <th rowspan="2" class="align-middle text-center">UAS (40%)</th>
+                    <th rowspan="2" class="align-middle text-center">Kehadiran (@bKehadiran.ToString("0.##")%)</th>
+                    <th rowspan="2" class="align-middle text-center" style="background-color: var(--primary-light); color: var(--primary-color);">Rerata Harian (@bHarian.ToString("0.##")%)</th>
+                    <th rowspan="2" class="align-middle text-center">UTS (@bUTS.ToString("0.##")%)</th>
+                    <th rowspan="2" class="align-middle text-center">UAS (@bUAS.ToString("0.##")%)</th>
                     <th rowspan="2" class="align-middle text-center">Nilai Akhir</th>
                     <th rowspan="2" class="align-middle text-center">Predikat</th>
                     <th rowspan="2" class="align-middle">Status</th>
@@ -66,6 +71,7 @@
                 {
                     var harianRecords = nilaiRecords.Where(n => n.IdSiswa == s.IdSiswa && n.KomponenNilai?.NamaKomponen == "Harian").ToList();
                     decimal? harianAvg = harianRecords.Any() ? Math.Round(harianRecords.Average(x => x.NilaiAngka), 2) : (decimal?)null;
+                    var kehadiranVal = nilaiRecords.FirstOrDefault(n => n.IdSiswa == s.IdSiswa && n.KomponenNilai?.NamaKomponen == "Kehadiran")?.NilaiAngka;
                     var uts = nilaiRecords.FirstOrDefault(n => n.IdSiswa == s.IdSiswa && n.KomponenNilai?.NamaKomponen == "UTS")?.NilaiAngka;
                     var uas = nilaiRecords.FirstOrDefault(n => n.IdSiswa == s.IdSiswa && n.KomponenNilai?.NamaKomponen == "UAS")?.NilaiAngka;
                     var rekap = rekapRecords.FirstOrDefault(r => r.IdSiswa == s.IdSiswa);
@@ -83,6 +89,9 @@
                                 @(tVal.HasValue ? tVal.Value.ToString("0.##") : "-")
                             </td>
                         }
+
+                        <!-- Kehadiran -->
+                        <td class="text-center">@(kehadiranVal.HasValue ? kehadiranVal.Value.ToString("0.##") : "-")</td>
 
                         <!-- Rerata Harian -->
                         <td class="text-center fw-bold" style="background-color: #f0fdf4; color: var(--primary-color);">
@@ -148,7 +157,7 @@
                 @if (!siswaList.Any())
                 {
                     <tr>
-                        <td colspan="@(8 + daftarNamaTugas.Count)" class="text-center py-4 text-muted">
+                        <td colspan="@(9 + daftarNamaTugas.Count)" class="text-center py-4 text-muted">
                             Pilih kelas dan mata pelajaran untuk melihat rekap nilai.
                         </td>
                     </tr>

@@ -26,6 +26,7 @@ namespace SistemInformasiNilaiAkademik.ViewModels
 
         // Daftar tugas harian yang sudah ada untuk mapel & kelas ini (misal: Tugas 1, Tugas 2, Kuis 1)
         public List<string> DaftarTugasAda { get; set; } = new();
+        public List<string> DaftarTugasTerhapus { get; set; } = new();
 
         public List<SiswaNilaiItem> SiswaNilaiList { get; set; } = new();
 

@@ -1,4 +1,6 @@
+using System.Data;
 using BCrypt.Net;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using SistemInformasiNilaiAkademik.Models;
 
@@ -6,6 +8,193 @@ namespace SistemInformasiNilaiAkademik.Data
 {
     public static class DbInitializer
     {
+        public static async Task EnsureMySqlSchemaCompatibleAsync(AppDbContext context)
+        {
+            var connection = context.Database.GetDbConnection();
+            bool shouldClose = connection.State != ConnectionState.Open;
+            if (shouldClose)
+            {
+                await connection.OpenAsync();
+            }
+
+            try
+            {
+                // 1. Pastikan kolom nama_tugas ada pada tabel nilai (kompatibilitas database lama)
+                bool hasNamaTugas;
+                await using (var cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        SELECT COUNT(*)
+                        FROM INFORMATION_SCHEMA.COLUMNS
+                        WHERE TABLE_SCHEMA = DATABASE()
+                          AND TABLE_NAME = 'nilai'
+                          AND COLUMN_NAME = 'nama_tugas';";
+                    hasNamaTugas = Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
+                }
+
+                if (!hasNamaTugas)
+                {
+                    await context.Database.ExecuteSqlRawAsync(
+                        "ALTER TABLE `nilai` ADD COLUMN `nama_tugas` varchar(50) NOT NULL DEFAULT 'Tugas 1' AFTER `id_komponen`;");
+
+                    await context.Database.ExecuteSqlRawAsync(@"
+                        UPDATE `nilai` n
+                        INNER JOIN `komponen_nilai` k ON n.id_komponen = k.id_komponen
+                        SET n.nama_tugas = k.nama_komponen
+                        WHERE k.nama_komponen IN ('UTS', 'UAS');");
+                }
+
+                // 2. Pastikan indeks unik 5 kolom (mendukung banyak tugas harian) ada sebelum menghapus indeks lama
+                bool hasNewIndex;
+                await using (var cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        SELECT COUNT(*)
+                        FROM INFORMATION_SCHEMA.STATISTICS
+                        WHERE TABLE_SCHEMA = DATABASE()
+                          AND TABLE_NAME = 'nilai'
+                          AND INDEX_NAME = 'IX_nilai_id_siswa_id_mapel_id_periode_id_komponen_nama_tugas';";
+                    hasNewIndex = Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
+                }
+
+                if (!hasNewIndex)
+                {
+                    await context.Database.ExecuteSqlRawAsync(
+                        "CREATE UNIQUE INDEX `IX_nilai_id_siswa_id_mapel_id_periode_id_komponen_nama_tugas` ON `nilai` (`id_siswa`, `id_mapel`, `id_periode`, `id_komponen`, `nama_tugas`);");
+                }
+
+                bool hasOldIndex;
+                await using (var cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        SELECT COUNT(*)
+                        FROM INFORMATION_SCHEMA.STATISTICS
+                        WHERE TABLE_SCHEMA = DATABASE()
+                          AND TABLE_NAME = 'nilai'
+                          AND INDEX_NAME = 'IX_nilai_id_siswa_id_mapel_id_periode_id_komponen';";
+                    hasOldIndex = Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
+                }
+
+                if (hasOldIndex)
+                {
+                    await context.Database.ExecuteSqlRawAsync(
+                        "DROP INDEX `IX_nilai_id_siswa_id_mapel_id_periode_id_komponen` ON `nilai`;");
+                }
+
+                // 3. Pastikan tabel kehadiran tersedia pada database MySQL yang sudah ada
+                await context.Database.ExecuteSqlRawAsync(@"
+                    CREATE TABLE IF NOT EXISTS `kehadiran` (
+                        `id_kehadiran` int NOT NULL AUTO_INCREMENT,
+                        `id_siswa` int NOT NULL,
+                        `id_mapel` int NOT NULL,
+                        `id_periode` int NOT NULL,
+                        `id_guru` int NOT NULL,
+                        `tanggal` datetime(6) NOT NULL,
+                        `pertemuan` varchar(50) NOT NULL,
+                        `status_kehadiran` varchar(20) NOT NULL DEFAULT 'Hadir',
+                        `keterangan` varchar(255) DEFAULT NULL,
+                        `diinput_pada` datetime(6) NOT NULL,
+                        `diubah_pada` datetime(6) DEFAULT NULL,
+                        `is_deleted` tinyint(1) NOT NULL DEFAULT 0,
+                        `deleted_at` datetime(6) DEFAULT NULL,
+                        `deleted_by` int DEFAULT NULL,
+                        PRIMARY KEY (`id_kehadiran`),
+                        UNIQUE KEY `IX_kehadiran_id_siswa_id_mapel_id_periode_pertemuan` (`id_siswa`, `id_mapel`, `id_periode`, `pertemuan`),
+                        KEY `IX_kehadiran_id_guru` (`id_guru`),
+                        KEY `IX_kehadiran_id_mapel` (`id_mapel`),
+                        KEY `IX_kehadiran_id_periode` (`id_periode`),
+                        CONSTRAINT `FK_kehadiran_guru_id_guru` FOREIGN KEY (`id_guru`) REFERENCES `guru` (`id_guru`) ON DELETE RESTRICT,
+                        CONSTRAINT `FK_kehadiran_mapel_id_mapel` FOREIGN KEY (`id_mapel`) REFERENCES `mapel` (`id_mapel`) ON DELETE RESTRICT,
+                        CONSTRAINT `FK_kehadiran_periode_akademik_id_periode` FOREIGN KEY (`id_periode`) REFERENCES `periode_akademik` (`id_periode`) ON DELETE CASCADE,
+                        CONSTRAINT `FK_kehadiran_siswa_id_siswa` FOREIGN KEY (`id_siswa`) REFERENCES `siswa` (`id_siswa`) ON DELETE RESTRICT
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;");
+
+                // 4. Pastikan komponen Kehadiran tersedia di tabel komponen_nilai
+                bool hasKompKehadiran;
+                await using (var cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT COUNT(*) FROM `komponen_nilai` WHERE LOWER(`nama_komponen`) = 'kehadiran';";
+                    hasKompKehadiran = Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
+                }
+
+                if (!hasKompKehadiran)
+                {
+                    await context.Database.ExecuteSqlRawAsync(@"
+                        INSERT INTO `komponen_nilai` (`nama_komponen`, `jenis_penilaian`, `bobot_default`)
+                        VALUES ('Kehadiran', 'Kehadiran / Presensi Siswa', 0.00);");
+                }
+
+                // 5. Pastikan seluruh tabel CRUD memiliki kolom soft delete (is_deleted, deleted_at, deleted_by)
+                var softDeletableTables = new[]
+                {
+                    "siswa",
+                    "guru",
+                    "mapel",
+                    "kelas",
+                    "penugasan_mengajar",
+                    "pengguna",
+                    "periode_akademik",
+                    "nilai",
+                    "kehadiran",
+                    "bobot_nilai",
+                    "rekap_nilai"
+                };
+
+                foreach (var tableName in softDeletableTables)
+                {
+                    await EnsureSoftDeleteColumnsAsync(context, connection, tableName);
+                }
+            }
+            finally
+            {
+                if (shouldClose && connection.State == ConnectionState.Open)
+                {
+                    await connection.CloseAsync();
+                }
+            }
+        }
+
+        private static async Task EnsureSoftDeleteColumnsAsync(AppDbContext context, System.Data.Common.DbConnection connection, string tableName)
+        {
+            var requiredColumns = new (string Column, string Definition)[]
+            {
+                ("is_deleted", "tinyint(1) NOT NULL DEFAULT 0"),
+                ("deleted_at", "datetime(6) NULL"),
+                ("deleted_by", "int NULL")
+            };
+
+            foreach (var (column, definition) in requiredColumns)
+            {
+                bool exists;
+                await using (var cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        SELECT COUNT(*)
+                        FROM INFORMATION_SCHEMA.COLUMNS
+                        WHERE TABLE_SCHEMA = DATABASE()
+                          AND TABLE_NAME = @tbl
+                          AND COLUMN_NAME = @col;";
+                    var pTbl = cmd.CreateParameter();
+                    pTbl.ParameterName = "@tbl";
+                    pTbl.Value = tableName;
+                    cmd.Parameters.Add(pTbl);
+
+                    var pCol = cmd.CreateParameter();
+                    pCol.ParameterName = "@col";
+                    pCol.Value = column;
+                    cmd.Parameters.Add(pCol);
+
+                    exists = Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
+                }
+
+                if (!exists)
+                {
+                    await context.Database.ExecuteSqlRawAsync(
+                        $"ALTER TABLE `{tableName}` ADD COLUMN `{column}` {definition};");
+                }
+            }
+        }
+
         public static void SeedDevelopmentData(AppDbContext context)
         {
             if (context.Roles.Any())
@@ -20,11 +209,12 @@ namespace SistemInformasiNilaiAkademik.Data
             context.Roles.AddRange(roleAdmin, roleGuru, roleWali);
             context.SaveChanges();
 
-            // 2. KOMPONEN NILAI (Default 30% Harian, 30% UTS, 40% UAS as per SRS)
+            // 2. KOMPONEN NILAI (Default 0% Kehadiran, 30% Harian, 30% UTS, 40% UAS; Kehadiran dapat diaktifkan di menu Bobot)
             var kompHarian = new KomponenNilai { NamaKomponen = "Harian", JenisPenilaian = "Tugas, Kuis, & Praktik Harian", BobotDefault = 30m };
             var kompUTS = new KomponenNilai { NamaKomponen = "UTS", JenisPenilaian = "Ujian Tengah Semester", BobotDefault = 30m };
             var kompUAS = new KomponenNilai { NamaKomponen = "UAS", JenisPenilaian = "Ujian Akhir Semester", BobotDefault = 40m };
-            context.KomponenNilai.AddRange(kompHarian, kompUTS, kompUAS);
+            var kompKehadiran = new KomponenNilai { NamaKomponen = "Kehadiran", JenisPenilaian = "Kehadiran / Presensi Siswa", BobotDefault = 0m };
+            context.KomponenNilai.AddRange(kompHarian, kompUTS, kompUAS, kompKehadiran);
 
             // 3. RENTANG NILAI HURUF (A: 85-100, B: 75-<85, C: 60-<75, D: 0-<60 as per SRS)
             var rentangA = new RentangNilaiHuruf { Huruf = "A", NilaiMin = 85.00m, NilaiMax = 100.00m, Keterangan = "Sangat Baik" };

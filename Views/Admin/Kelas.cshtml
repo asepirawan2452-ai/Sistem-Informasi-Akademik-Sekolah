@@ -1,16 +1,25 @@
 @model IEnumerable<SistemInformasiNilaiAkademik.Models.Kelas>
 @{
     ViewData["Title"] = "Master Data Kelas";
+    bool showDeleted = ViewBag.ShowDeleted == true;
 }
 
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
     <div>
-        <h3 class="fw-bold mb-1">Data Kelas</h3>
+        <h3 class="fw-bold mb-1">Data Kelas @(showDeleted ? "(Data Terhapus)" : "")</h3>
         <p class="text-muted small mb-0">Kelola rombongan belajar, tingkat, konsentrasi kejuruan, dan penetapan wali kelas.</p>
     </div>
-    <a asp-action="CreateKelas" class="btn btn-nev-primary">
-        + Tambah Kelas
-    </a>
+    <div class="d-flex flex-wrap gap-2">
+        @if (showDeleted)
+        {
+            <a asp-action="Kelas" class="btn btn-nev-outline">&larr; Kembali ke Data Aktif</a>
+        }
+        else
+        {
+            <a asp-action="Kelas" asp-route-showDeleted="true" class="btn btn-nev-outline">Data Terhapus</a>
+            <a asp-action="CreateKelas" class="btn btn-nev-primary">+ Tambah Kelas</a>
+        }
+    </div>
 </div>
 
 <div class="nev-card">
@@ -59,11 +68,33 @@
                         </td>
                         <td class="text-end">
                             <div class="d-inline-flex gap-1">
-                                <a asp-action="EditKelas" asp-route-id="@k.IdKelas" class="btn btn-sm btn-nev-edit py-1 px-2">Edit</a>
-                                <form asp-action="DeleteKelas" asp-route-id="@k.IdKelas" method="post" class="d-inline" onsubmit="return confirm('Hapus kelas @k.NamaKelas?');">
-                                    @Html.AntiForgeryToken()
-                                    <button type="submit" class="btn btn-sm btn-nev-danger py-1 px-2">Hapus</button>
-                                </form>
+                                @if (showDeleted)
+                                {
+                                    <form asp-action="RestoreKelas" asp-route-id="@k.IdKelas" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <button type="submit" class="btn btn-sm btn-nev-success py-1 px-2">Pulihkan</button>
+                                    </form>
+                                    <form asp-action="HardDeleteKelas" asp-route-id="@k.IdKelas" method="post" class="d-inline"
+                                          data-swal-confirm="PERHATIAN: Hapus permanen kelas @k.NamaKelas dari database? Tindakan ini tidak dapat dibatalkan."
+                                          data-swal-title="Hapus Permanen"
+                                          data-swal-icon="warning"
+                                          data-swal-confirm-text="Ya, Hapus Permanen">
+                                        @Html.AntiForgeryToken()
+                                        <button type="submit" class="btn btn-sm btn-nev-danger py-1 px-2">Hapus Permanen</button>
+                                    </form>
+                                }
+                                else
+                                {
+                                    <a asp-action="EditKelas" asp-route-id="@k.IdKelas" class="btn btn-sm btn-nev-edit py-1 px-2">Edit</a>
+                                    <form asp-action="DeleteKelas" asp-route-id="@k.IdKelas" method="post" class="d-inline"
+                                          data-swal-confirm="Hapus kelas @k.NamaKelas? Data akan dipindahkan ke arsip terhapus (soft delete)."
+                                          data-swal-title="Konfirmasi Hapus"
+                                          data-swal-icon="warning"
+                                          data-swal-confirm-text="Ya, Hapus">
+                                        @Html.AntiForgeryToken()
+                                        <button type="submit" class="btn btn-sm btn-nev-danger py-1 px-2">Hapus</button>
+                                    </form>
+                                }
                             </div>
                         </td>
                     </tr>

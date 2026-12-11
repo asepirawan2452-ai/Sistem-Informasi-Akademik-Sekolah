@@ -531,6 +531,10 @@ body {
     color: #991b1b;
 }
 
+.validation-summary-valid {
+    display: none !important;
+}
+
 /* FOOTER */
 .footer-nev {
     margin-top: auto;
@@ -881,4 +885,190 @@ body {
     stroke-linecap: round;
     stroke-linejoin: round;
     stroke-width: 1.8;
+}
+
+/* HAMBURGER NAVBAR & RESPONSIVE DRAWER */
+.brand-subtext {
+    font-size: 0.72rem;
+    color: #64748b;
+    font-weight: 500;
+}
+
+.school-logo-navbar {
+    width: 54px;
+    height: 54px;
+    object-fit: cover;
+    border-radius: 50%;
+    flex: 0 0 auto;
+}
+
+.btn-hamburger-nev {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.5rem 0.9rem;
+    border-radius: 12px;
+    border: 1.5px solid var(--border-color);
+    background-color: #f8fafc;
+    color: var(--dark-slate);
+    font-weight: 600;
+    font-size: 0.9rem;
+    transition: all 0.2s ease;
+}
+
+.btn-hamburger-nev:hover {
+    background-color: var(--primary-light);
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+}
+
+.nav-drawer-nev {
+    width: min(340px, 88vw) !important;
+    border-left: 1px solid var(--border-color);
+    box-shadow: -8px 0 30px rgba(15, 23, 42, 0.12);
+}
+
+.nav-drawer-nev .nav-link-nev {
+    display: block;
+    padding: 0.68rem 0.95rem !important;
+    font-size: 0.94rem;
+    border-radius: 12px;
+    margin: 0;
+}
+
+@media (max-width: 575.98px) {
+    .school-logo-navbar {
+        width: 44px;
+        height: 44px;
+    }
+
+    .brand-subtext {
+        font-size: 0.68rem;
+    }
+
+    .btn-hamburger-nev {
+        padding: 0.45rem 0.65rem;
+    }
+}
+
+/* SWEETALERT2 LOCAL THEME */
+.swal2-container-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 2050;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(15, 23, 42, 0.48);
+    backdrop-filter: blur(2px);
+    animation: swalFadeIn 0.16s ease-out;
+}
+
+.swal2-container-backdrop.swal2-closing {
+    opacity: 0;
+    transition: opacity 0.14s ease-in;
+}
+
+.swal2-popup-card {
+    width: min(440px, 94vw);
+    background: #ffffff;
+    border-radius: 20px;
+    padding: 1.75rem 1.5rem 1.5rem;
+    text-align: center;
+    box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.26);
+    animation: swalPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.swal2-icon {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 1rem;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 3px solid transparent;
+}
+
+.swal2-icon svg {
+    width: 34px;
+    height: 34px;
+}
+
+.swal2-icon.swal2-success {
+    background: #ecfdf5;
+    border-color: #a7f3d0;
+    color: #059669;
+}
+
+.swal2-icon.swal2-error {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #dc2626;
+}
+
+.swal2-icon.swal2-warning {
+    background: #fffbeb;
+    border-color: #fde68a;
+    color: #d97706;
+}
+
+.swal2-icon.swal2-question {
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    color: #2563eb;
+}
+
+.swal2-icon.swal2-info {
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+    color: #005743;
+}
+
+.swal2-title {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: #1e293b;
+    margin: 0 0 0.5rem;
+}
+
+.swal2-html-container {
+    font-size: 0.94rem;
+    color: #475569;
+    line-height: 1.5;
+    margin-bottom: 1.35rem;
+}
+
+.swal2-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.65rem;
+}
+
+.swal2-styled {
+    border: 0;
+    border-radius: 11px;
+    padding: 0.6rem 1.35rem;
+    font-weight: 600;
+    font-size: 0.92rem;
+    color: #ffffff;
+    cursor: pointer;
+    transition: filter 0.15s ease, transform 0.15s ease;
+}
+
+.swal2-styled:hover {
+    filter: brightness(0.92);
+    transform: translateY(-1px);
+}
+
+@keyframes swalFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes swalPopIn {
+    from { opacity: 0; transform: scale(0.9); }
+    to { opacity: 1; transform: scale(1); }
 }

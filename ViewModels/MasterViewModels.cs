@@ -178,6 +178,9 @@ namespace SistemInformasiNilaiAkademik.ViewModels
         public string KodeMapel { get; set; } = string.Empty;
         public string NamaMapel { get; set; } = string.Empty;
 
+        [Range(0, 100, ErrorMessage = "Bobot Kehadiran 0-100%")]
+        public decimal BobotKehadiran { get; set; }
+
         [Range(0, 100, ErrorMessage = "Bobot Harian 0-100%")]
         public decimal BobotHarian { get; set; }
 

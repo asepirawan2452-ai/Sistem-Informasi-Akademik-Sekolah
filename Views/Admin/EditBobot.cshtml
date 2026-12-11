@@ -22,7 +22,16 @@
                 <div asp-validation-summary="ModelOnly" class="alert alert-nev alert-nev-danger"></div>
 
                 <div class="row g-3 mb-4">
-                    <div class="col-md-4">
+                    <div class="col-md-3 col-6">
+                        <label asp-for="BobotKehadiran" class="form-label-nev">Bobot Kehadiran (%) *</label>
+                        <div class="input-group">
+                            <input asp-for="BobotKehadiran" type="number" step="0.1" min="0" max="100" class="form-control form-control-nev bobot-input" id="kehadiran" required />
+                            <span class="input-group-text bg-light">%</span>
+                        </div>
+                        <span asp-validation-for="BobotKehadiran" class="text-danger small"></span>
+                    </div>
+
+                    <div class="col-md-3 col-6">
                         <label asp-for="BobotHarian" class="form-label-nev">Bobot Harian (%) *</label>
                         <div class="input-group">
                             <input asp-for="BobotHarian" type="number" step="0.1" min="0" max="100" class="form-control form-control-nev bobot-input" id="harian" required />
@@ -31,7 +40,7 @@
                         <span asp-validation-for="BobotHarian" class="text-danger small"></span>
                     </div>
 
-                    <div class="col-md-4">
+                    <div class="col-md-3 col-6">
                         <label asp-for="BobotUTS" class="form-label-nev">Bobot UTS (%) *</label>
                         <div class="input-group">
                             <input asp-for="BobotUTS" type="number" step="0.1" min="0" max="100" class="form-control form-control-nev bobot-input" id="uts" required />
@@ -40,7 +49,7 @@
                         <span asp-validation-for="BobotUTS" class="text-danger small"></span>
                     </div>
 
-                    <div class="col-md-4">
+                    <div class="col-md-3 col-6">
                         <label asp-for="BobotUAS" class="form-label-nev">Bobot UAS (%) *</label>
                         <div class="input-group">
                             <input asp-for="BobotUAS" type="number" step="0.1" min="0" max="100" class="form-control form-control-nev bobot-input" id="uas" required />
@@ -78,10 +87,11 @@
     <partial name="_ValidationScriptsPartial" />
     <script>
         function updateTotal() {
+            var k = parseFloat(document.getElementById('kehadiran').value) || 0;
             var h = parseFloat(document.getElementById('harian').value) || 0;
             var u = parseFloat(document.getElementById('uts').value) || 0;
             var a = parseFloat(document.getElementById('uas').value) || 0;
-            var tot = Math.round((h + u + a) * 100) / 100;
+            var tot = Math.round((k + h + u + a) * 100) / 100;
             
             var indicator = document.getElementById('totalIndicator');
             var btn = document.getElementById('btnSubmit');

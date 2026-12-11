@@ -6,7 +6,7 @@
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
     <div>
         <h3 class="fw-bold mb-1">Konfigurasi Bobot Penilaian</h3>
-        <p class="text-muted small mb-0">Atur proporsi persentase Nilai Harian, UTS, dan UAS. Total bobot setiap mata pelajaran wajib tepat 100%.</p>
+        <p class="text-muted small mb-0">Atur proporsi persentase Kehadiran, Nilai Harian, UTS, dan UAS. Total bobot setiap mata pelajaran wajib tepat 100%.</p>
     </div>
 </div>
 
@@ -15,7 +15,7 @@
         <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
         <div>
             <strong>Rumus Perhitungan Nilai Akhir:</strong>
-            <code>Nilai Akhir = (Harian &times; BobotHarian%) + (UTS &times; BobotUTS%) + (UAS &times; BobotUAS%)</code>
+            <code>Nilai Akhir = (Kehadiran &times; BobotKehadiran%) + (Harian &times; BobotHarian%) + (UTS &times; BobotUTS%) + (UAS &times; BobotUAS%)</code>
         </div>
     </div>
 
@@ -25,6 +25,7 @@
                 <tr>
                     <th>Kode Mapel</th>
                     <th>Nama Mata Pelajaran</th>
+                    <th class="text-center">Bobot Kehadiran</th>
                     <th class="text-center">Bobot Harian</th>
                     <th class="text-center">Bobot UTS</th>
                     <th class="text-center">Bobot UAS</th>
@@ -35,10 +36,13 @@
             <tbody>
                 @foreach (var item in Model)
                 {
-                    decimal total = item.BobotHarian + item.BobotUTS + item.BobotUAS;
+                    decimal total = item.BobotKehadiran + item.BobotHarian + item.BobotUTS + item.BobotUAS;
                     <tr>
                         <td class="fw-bold">@item.KodeMapel</td>
                         <td class="fw-semibold">@item.NamaMapel</td>
+                        <td class="text-center">
+                            <span class="badge bg-light text-dark border">@item.BobotKehadiran.ToString("0.##")%</span>
+                        </td>
                         <td class="text-center">
                             <span class="badge bg-light text-dark border">@item.BobotHarian.ToString("0.##")%</span>
                         </td>

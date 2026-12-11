@@ -15,11 +15,14 @@
                 <div class="text-white-50 small mb-3">Wali Kelas: @Model.NamaWali &bull; Semester: @Model.NamaPeriodeAktif</div>
                 <p class="text-white-50 mb-4" style="max-width: 480px; font-size: 0.95rem;">
                     Anda bertanggung jawab memantau perkembangan akademik siswa kelas @Model.NamaKelas, memverifikasi rekapitulasi nilai akhir, serta mencetak dokumen rapor hasil belajar.
-                </p>
+                </p>    
             </div>
             <div class="d-flex flex-wrap gap-2 pt-2">
                 <a asp-action="RekapKelas" class="btn btn-nev-print fw-bold">
                     Buka Rekap & Cetak Rapor
+                </a>
+                <a asp-controller="Guru" asp-action="DaftarHadir" class="btn btn-outline-light" style="border-radius: 12px;">
+                    Daftar Hadir
                 </a>
                 <a asp-action="GrafikKelas" class="btn btn-outline-light" style="border-radius: 12px;">
                     Grafik Kelas Binaan

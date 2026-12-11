@@ -73,7 +73,11 @@
                     <!-- Tombol Hapus Tugas Aktif jika ada lebih dari 1 -->
                     @if (Model.DaftarTugasAda.Count > 1)
                     {
-                        <form asp-action="HapusTugas" method="post" class="d-inline" onsubmit="return confirm('Apakah Anda yakin ingin menghapus @Model.NamaTugas beserta seluruh nilai siswa di dalamnya?');">
+                        <form asp-action="HapusTugas" method="post" class="d-inline"
+                              data-swal-confirm="Hapus @Model.NamaTugas beserta seluruh nilai siswa di dalamnya? Data akan dipindahkan ke arsip terhapus (soft delete)."
+                              data-swal-title="Hapus Tugas Harian"
+                              data-swal-icon="warning"
+                              data-swal-confirm-text="Ya, Hapus">
                             @Html.AntiForgeryToken()
                             <input type="hidden" name="idKelas" value="@Model.IdKelas" />
                             <input type="hidden" name="idMapel" value="@Model.IdMapel" />
@@ -87,6 +91,41 @@
                     }
                 </div>
             </div>
+
+            @if (Model.DaftarTugasTerhapus.Any())
+            {
+                <div class="mt-3 pt-2 border-top d-flex flex-wrap align-items-center gap-2">
+                    <span class="small fw-semibold text-muted">Arsip Tugas Terhapus:</span>
+                    @foreach (var deletedTask in Model.DaftarTugasTerhapus)
+                    {
+                        <div class="d-inline-flex align-items-center gap-1 bg-white border rounded-pill px-2 py-1">
+                            <span class="small fw-semibold text-muted">@deletedTask</span>
+                            <form asp-action="RestoreTugas" method="post" class="d-inline">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="idKelas" value="@Model.IdKelas" />
+                                <input type="hidden" name="idMapel" value="@Model.IdMapel" />
+                                <input type="hidden" name="idPeriode" value="@Model.IdPeriode" />
+                                <input type="hidden" name="idKomponen" value="@Model.IdKomponen" />
+                                <input type="hidden" name="namaTugas" value="@deletedTask" />
+                                <button type="submit" class="btn btn-sm btn-nev-success py-0 px-2" style="font-size: 0.72rem;">Pulihkan</button>
+                            </form>
+                            <form asp-action="HardDeleteTugas" method="post" class="d-inline"
+                                  data-swal-confirm="Hapus permanen tugas @deletedTask dari database? Riwayat nilai tugas ini akan hilang permanen."
+                                  data-swal-title="Hapus Permanen"
+                                  data-swal-icon="warning"
+                                  data-swal-confirm-text="Hapus Permanen">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="idKelas" value="@Model.IdKelas" />
+                                <input type="hidden" name="idMapel" value="@Model.IdMapel" />
+                                <input type="hidden" name="idPeriode" value="@Model.IdPeriode" />
+                                <input type="hidden" name="idKomponen" value="@Model.IdKomponen" />
+                                <input type="hidden" name="namaTugas" value="@deletedTask" />
+                                <button type="submit" class="btn btn-sm btn-nev-danger py-0 px-2" style="font-size: 0.72rem;">Hapus Permanen</button>
+                            </form>
+                        </div>
+                    }
+                </div>
+            }
         </div>
     }
 
@@ -146,7 +185,7 @@
                                     <div class="input-group">
                                         <input type="number" 
                                                name="nilaiInputs[@item.IdSiswa]" 
-                                               value="@(item.NilaiAngka.HasValue ? item.NilaiAngka.Value.ToString("0.##") : "")" 
+                                               value="@(item.NilaiAngka.HasValue ? item.NilaiAngka.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "")" 
                                                step="0.01" 
                                                min="0" 
                                                max="100" 

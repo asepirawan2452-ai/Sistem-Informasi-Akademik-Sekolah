@@ -69,12 +69,13 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.SlidingExpiration = true;
         options.Cookie.HttpOnly = true;
         options.Cookie.SameSite = SameSiteMode.Lax;
-        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+            ? CookieSecurePolicy.SameAsRequest
+            : CookieSecurePolicy.Always;
     });
 
 // Daftarkan layanan aplikasi.
 builder.Services.AddScoped<INilaiService, NilaiService>();
-builder.Services.AddScoped<SistemInformasiNilaiAkademik.Services.Testing.ISystemTestSuite, SistemInformasiNilaiAkademik.Services.Testing.SystemTestSuite>();
 
 var app = builder.Build();
 
@@ -86,6 +87,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     if (applyMigrationsOnStartup && databaseProvider.Equals("MySql", StringComparison.OrdinalIgnoreCase))
     {
         await context.Database.EnsureCreatedAsync();
+        await DbInitializer.EnsureMySqlSchemaCompatibleAsync(context);
     }
     else if (applyMigrationsOnStartup)
     {

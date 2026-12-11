@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace SistemInformasiNilaiAkademik.Models
 {
     [Table("pengguna")]
-    public class Pengguna
+    public class Pengguna : ISoftDeletable
     {
         [Key]
         [Column("id_pengguna")]
@@ -36,6 +36,15 @@ namespace SistemInformasiNilaiAkademik.Models
 
         [Column("dibuat_pada")]
         public DateTime DibuatPada { get; set; } = DateTime.UtcNow;
+
+        [Column("is_deleted")]
+        public bool IsDeleted { get; set; }
+
+        [Column("deleted_at")]
+        public DateTime? DeletedAt { get; set; }
+
+        [Column("deleted_by")]
+        public int? DeletedBy { get; set; }
 
         [ForeignKey("IdRole")]
         public virtual Role? Role { get; set; }

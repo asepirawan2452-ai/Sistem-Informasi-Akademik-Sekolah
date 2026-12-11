@@ -79,12 +79,13 @@
             <tr>
                 <th style="width: 5%; border: 1px solid #000;">No</th>
                 <th style="border: 1px solid #000;">Mata Pelajaran</th>
-                <th style="width: 10%; border: 1px solid #000;">Harian</th>
-                <th style="width: 10%; border: 1px solid #000;">UTS</th>
-                <th style="width: 10%; border: 1px solid #000;">UAS</th>
-                <th style="width: 12%; border: 1px solid #000;">Nilai Akhir</th>
+                <th style="width: 9%; border: 1px solid #000;">Hadir</th>
+                <th style="width: 9%; border: 1px solid #000;">Harian</th>
+                <th style="width: 9%; border: 1px solid #000;">UTS</th>
+                <th style="width: 9%; border: 1px solid #000;">UAS</th>
+                <th style="width: 11%; border: 1px solid #000;">Nilai Akhir</th>
                 <th style="width: 8%; border: 1px solid #000;">Huruf</th>
-                <th style="width: 22%; border: 1px solid #000;">Capaian Kompetensi</th>
+                <th style="width: 21%; border: 1px solid #000;">Capaian Kompetensi</th>
             </tr>
         </thead>
         <tbody>
@@ -93,6 +94,7 @@
                 <tr>
                     <td class="text-center" style="border: 1px solid #000;">@u.No</td>
                     <td style="border: 1px solid #000;">@u.NamaMapel</td>
+                    <td class="text-center" style="border: 1px solid #000;">@u.NilaiKehadiran.ToString("0.##")</td>
                     <td class="text-center" style="border: 1px solid #000;">@u.NilaiHarian.ToString("0.##")</td>
                     <td class="text-center" style="border: 1px solid #000;">@u.NilaiUTS.ToString("0.##")</td>
                     <td class="text-center" style="border: 1px solid #000;">@u.NilaiUAS.ToString("0.##")</td>
@@ -104,7 +106,7 @@
             @if (!Model.NilaiMuatanUmum.Any())
             {
                 <tr>
-                    <td colspan="8" class="text-center" style="border: 1px solid #000;">Belum ada nilai muatan umum terisi.</td>
+                    <td colspan="9" class="text-center" style="border: 1px solid #000;">Belum ada nilai muatan umum terisi.</td>
                 </tr>
             }
         </tbody>
@@ -117,12 +119,13 @@
             <tr>
                 <th style="width: 5%; border: 1px solid #000;">No</th>
                 <th style="border: 1px solid #000;">Mata Pelajaran Kejuruan</th>
-                <th style="width: 10%; border: 1px solid #000;">Harian</th>
-                <th style="width: 10%; border: 1px solid #000;">UTS</th>
-                <th style="width: 10%; border: 1px solid #000;">UAS</th>
-                <th style="width: 12%; border: 1px solid #000;">Nilai Akhir</th>
+                <th style="width: 9%; border: 1px solid #000;">Hadir</th>
+                <th style="width: 9%; border: 1px solid #000;">Harian</th>
+                <th style="width: 9%; border: 1px solid #000;">UTS</th>
+                <th style="width: 9%; border: 1px solid #000;">UAS</th>
+                <th style="width: 11%; border: 1px solid #000;">Nilai Akhir</th>
                 <th style="width: 8%; border: 1px solid #000;">Huruf</th>
-                <th style="width: 22%; border: 1px solid #000;">Capaian Kompetensi</th>
+                <th style="width: 21%; border: 1px solid #000;">Capaian Kompetensi</th>
             </tr>
         </thead>
         <tbody>
@@ -131,6 +134,7 @@
                 <tr>
                     <td class="text-center" style="border: 1px solid #000;">@k.No</td>
                     <td style="border: 1px solid #000;">@k.NamaMapel</td>
+                    <td class="text-center" style="border: 1px solid #000;">@k.NilaiKehadiran.ToString("0.##")</td>
                     <td class="text-center" style="border: 1px solid #000;">@k.NilaiHarian.ToString("0.##")</td>
                     <td class="text-center" style="border: 1px solid #000;">@k.NilaiUTS.ToString("0.##")</td>
                     <td class="text-center" style="border: 1px solid #000;">@k.NilaiUAS.ToString("0.##")</td>
@@ -142,7 +146,7 @@
             @if (!Model.NilaiMuatanKejuruan.Any())
             {
                 <tr>
-                    <td colspan="8" class="text-center" style="border: 1px solid #000;">Belum ada nilai kejuruan terisi.</td>
+                    <td colspan="9" class="text-center" style="border: 1px solid #000;">Belum ada nilai kejuruan terisi.</td>
                 </tr>
             }
         </tbody>

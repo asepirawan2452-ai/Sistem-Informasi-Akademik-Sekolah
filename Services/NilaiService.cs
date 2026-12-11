@@ -14,15 +14,16 @@ namespace SistemInformasiNilaiAkademik.Services
             _context = context;
         }
 
-        public decimal HitungNilaiAkhir(decimal harian, decimal uts, decimal uas, decimal bobotHarian = 30m, decimal bobotUTS = 30m, decimal bobotUAS = 40m)
+        public decimal HitungNilaiAkhir(decimal harian, decimal uts, decimal uas, decimal bobotHarian = 30m, decimal bobotUTS = 30m, decimal bobotUAS = 40m, decimal kehadiran = 0m, decimal bobotKehadiran = 0m)
         {
-            decimal totalBobot = bobotHarian + bobotUTS + bobotUAS;
+            decimal totalBobot = bobotKehadiran + bobotHarian + bobotUTS + bobotUAS;
             if (totalBobot != 100m)
             {
                 throw new InvalidOperationException($"Total bobot harus 100%, saat ini: {totalBobot}%");
             }
 
-            decimal hasil = (harian * (bobotHarian / 100m)) +
+            decimal hasil = (kehadiran * (bobotKehadiran / 100m)) +
+                            (harian * (bobotHarian / 100m)) +
                             (uts * (bobotUTS / 100m)) +
                             (uas * (bobotUAS / 100m));
 
@@ -45,12 +46,14 @@ namespace SistemInformasiNilaiAkademik.Services
                 .Where(b => b.IdMapel == idMapel)
                 .ToListAsync();
 
-            decimal bobotHarian = 30m, bobotUTS = 30m, bobotUAS = 40m;
+            decimal bobotKehadiran = 0m, bobotHarian = 30m, bobotUTS = 30m, bobotUAS = 40m;
             foreach (var b in bobotList)
             {
                 if (b.KomponenNilai != null)
                 {
-                    if (b.KomponenNilai.NamaKomponen.Equals("Harian", StringComparison.OrdinalIgnoreCase))
+                    if (b.KomponenNilai.NamaKomponen.Equals("Kehadiran", StringComparison.OrdinalIgnoreCase))
+                        bobotKehadiran = b.Persentase;
+                    else if (b.KomponenNilai.NamaKomponen.Equals("Harian", StringComparison.OrdinalIgnoreCase))
                         bobotHarian = b.Persentase;
                     else if (b.KomponenNilai.NamaKomponen.Equals("UTS", StringComparison.OrdinalIgnoreCase))
                         bobotUTS = b.Persentase;
@@ -64,19 +67,24 @@ namespace SistemInformasiNilaiAkademik.Services
                 .Where(n => n.IdSiswa == idSiswa && n.IdMapel == idMapel && n.IdPeriode == idPeriode)
                 .ToListAsync();
 
+            var kehadiranRecords = nilaiRecords
+                .Where(n => n.KomponenNilai != null && n.KomponenNilai.NamaKomponen.Equals("Kehadiran", StringComparison.OrdinalIgnoreCase))
+                .ToList();
             var harianRecords = nilaiRecords
                 .Where(n => n.KomponenNilai != null && n.KomponenNilai.NamaKomponen.Equals("Harian", StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
+            decimal kehadiran = kehadiranRecords.Any() ? Math.Round(kehadiranRecords.Average(n => n.NilaiAngka), 2, MidpointRounding.AwayFromZero) : 0m;
             // Sesuai kebutuhan tugas harian 1, 2, 3 dst: Rata-rata dari seluruh tugas harian
             decimal harian = harianRecords.Any() ? Math.Round(harianRecords.Average(n => n.NilaiAngka), 2, MidpointRounding.AwayFromZero) : 0m;
             decimal uts = nilaiRecords.FirstOrDefault(n => n.KomponenNilai != null && n.KomponenNilai.NamaKomponen.Equals("UTS", StringComparison.OrdinalIgnoreCase))?.NilaiAngka ?? 0m;
             decimal uas = nilaiRecords.FirstOrDefault(n => n.KomponenNilai != null && n.KomponenNilai.NamaKomponen.Equals("UAS", StringComparison.OrdinalIgnoreCase))?.NilaiAngka ?? 0m;
 
-            decimal akhir = HitungNilaiAkhir(harian, uts, uas, bobotHarian, bobotUTS, bobotUAS);
+            decimal akhir = HitungNilaiAkhir(harian, uts, uas, bobotHarian, bobotUTS, bobotUAS, kehadiran, bobotKehadiran);
             string huruf = KonversiNilaiHuruf(akhir);
 
             var rekap = await _context.RekapNilai
+                .IgnoreQueryFilters()
                 .FirstOrDefaultAsync(r => r.IdSiswa == idSiswa && r.IdMapel == idMapel && r.IdPeriode == idPeriode);
 
             if (rekap == null)
@@ -95,6 +103,7 @@ namespace SistemInformasiNilaiAkademik.Services
             }
             else
             {
+                _context.RestoreSoftDeleted(rekap);
                 rekap.NilaiAkhir = akhir;
                 rekap.NilaiHuruf = huruf;
                 rekap.TanggalPerhitungan = DateTime.UtcNow;
@@ -184,11 +193,15 @@ namespace SistemInformasiNilaiAkademik.Services
 
             foreach (var m in assignedMapels)
             {
+                var kehadiranRecords = nilaiList
+                    .Where(n => n.IdMapel == m.IdMapel && n.KomponenNilai?.NamaKomponen == "Kehadiran")
+                    .ToList();
                 var harianRecords = nilaiList
                     .Where(n => n.IdMapel == m.IdMapel && n.KomponenNilai?.NamaKomponen == "Harian")
                     .OrderBy(n => n.NamaTugas)
                     .ToList();
 
+                decimal kehadiran = kehadiranRecords.Any() ? Math.Round(kehadiranRecords.Average(n => n.NilaiAngka), 2, MidpointRounding.AwayFromZero) : 0;
                 decimal harian = harianRecords.Any() ? Math.Round(harianRecords.Average(n => n.NilaiAngka), 2, MidpointRounding.AwayFromZero) : 0;
                 var uts = nilaiList.FirstOrDefault(n => n.IdMapel == m.IdMapel && n.KomponenNilai?.NamaKomponen == "UTS")?.NilaiAngka ?? 0;
                 var uas = nilaiList.FirstOrDefault(n => n.IdMapel == m.IdMapel && n.KomponenNilai?.NamaKomponen == "UAS")?.NilaiAngka ?? 0;
@@ -208,7 +221,7 @@ namespace SistemInformasiNilaiAkademik.Services
                 }
                 else
                 {
-                    akhir = HitungNilaiAkhir(harian, uts, uas);
+                    akhir = HitungNilaiAkhir(harian, uts, uas, 30m, 30m, 40m, kehadiran, 0m);
                     huruf = KonversiNilaiHuruf(akhir);
                 }
 
@@ -227,6 +240,7 @@ namespace SistemInformasiNilaiAkademik.Services
                 {
                     KodeMapel = m.KodeMapel,
                     NamaMapel = m.NamaMapel,
+                    NilaiKehadiran = kehadiran,
                     NilaiHarian = harian,
                     JumlahTugas = harianRecords.Count,
                     RincianTugas = rincianTugas,

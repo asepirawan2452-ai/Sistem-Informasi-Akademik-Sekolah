@@ -21,6 +21,7 @@ namespace SistemInformasiNilaiAkademik.Data
         public DbSet<BobotNilai> BobotNilai => Set<BobotNilai>();
         public DbSet<PenugasanMengajar> PenugasanMengajar => Set<PenugasanMengajar>();
         public DbSet<Nilai> Nilai => Set<Nilai>();
+        public DbSet<Kehadiran> Kehadiran => Set<Kehadiran>();
         public DbSet<LogPerubahanNilai> LogPerubahanNilai => Set<LogPerubahanNilai>();
         public DbSet<RekapNilai> RekapNilai => Set<RekapNilai>();
         public DbSet<RentangNilaiHuruf> RentangNilaiHuruf => Set<RentangNilaiHuruf>();
@@ -95,6 +96,11 @@ namespace SistemInformasiNilaiAkademik.Data
                 .HasIndex(p => new { p.IdGuru, p.IdMapel, p.IdKelas, p.IdPeriode })
                 .IsUnique();
 
+            // Kehadiran unique composite (per siswa, mapel, periode, pertemuan)
+            modelBuilder.Entity<Kehadiran>()
+                .HasIndex(k => new { k.IdSiswa, k.IdMapel, k.IdPeriode, k.Pertemuan })
+                .IsUnique();
+
             // Delete Behaviors (Protect data integrity as per SRS)
             modelBuilder.Entity<Siswa>()
                 .HasOne(s => s.Kelas)
@@ -155,6 +161,114 @@ namespace SistemInformasiNilaiAkademik.Data
                 .WithMany(n => n.LogPerubahanList)
                 .HasForeignKey(l => l.IdNilai)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<Kehadiran>()
+                .HasOne(k => k.Siswa)
+                .WithMany(s => s.KehadiranList)
+                .HasForeignKey(k => k.IdSiswa)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Kehadiran>()
+                .HasOne(k => k.Mapel)
+                .WithMany(m => m.KehadiranList)
+                .HasForeignKey(k => k.IdMapel)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Kehadiran>()
+                .HasOne(k => k.Guru)
+                .WithMany(g => g.KehadiranList)
+                .HasForeignKey(k => k.IdGuru)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Kehadiran>()
+                .HasOne(k => k.Periode)
+                .WithMany(p => p.KehadiranList)
+                .HasForeignKey(k => k.IdPeriode)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // Global Query Filters untuk Soft Delete di database
+            modelBuilder.Entity<Pengguna>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<Guru>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<Kelas>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<Siswa>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<PeriodeAkademik>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<Mapel>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<BobotNilai>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<PenugasanMengajar>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<Nilai>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<Kehadiran>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<RekapNilai>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<LogPerubahanNilai>().HasQueryFilter(l => !l.Nilai!.IsDeleted);
+        }
+
+        private readonly HashSet<object> _hardDeleteEntities = new();
+
+        public void SoftDelete(ISoftDeletable entity, int? deletedBy = null)
+        {
+            entity.IsDeleted = true;
+            entity.DeletedAt = DateTime.UtcNow;
+            entity.DeletedBy = deletedBy;
+        }
+
+        public void RestoreSoftDeleted(ISoftDeletable entity)
+        {
+            entity.IsDeleted = false;
+            entity.DeletedAt = null;
+            entity.DeletedBy = null;
+        }
+
+        public void HardDelete<T>(T entity) where T : class
+        {
+            _hardDeleteEntities.Add(entity);
+            Set<T>().Remove(entity);
+        }
+
+        public void HardDeleteRange<T>(IEnumerable<T> entities) where T : class
+        {
+            foreach (var entity in entities)
+            {
+                _hardDeleteEntities.Add(entity);
+                Set<T>().Remove(entity);
+            }
+        }
+
+        public override int SaveChanges(bool acceptAllChangesOnSuccess)
+        {
+            ConvertDeletesToSoftDeletes();
+            try
+            {
+                return base.SaveChanges(acceptAllChangesOnSuccess);
+            }
+            finally
+            {
+                _hardDeleteEntities.Clear();
+            }
+        }
+
+        public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+        {
+            ConvertDeletesToSoftDeletes();
+            try
+            {
+                return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            }
+            finally
+            {
+                _hardDeleteEntities.Clear();
+            }
+        }
+
+        private void ConvertDeletesToSoftDeletes()
+        {
+            foreach (var entry in ChangeTracker.Entries<ISoftDeletable>())
+            {
+                if (entry.State == EntityState.Deleted && !_hardDeleteEntities.Contains(entry.Entity))
+                {
+                    entry.State = EntityState.Modified;
+                    entry.Entity.IsDeleted = true;
+                    entry.Entity.DeletedAt ??= DateTime.UtcNow;
+                }
+            }
         }
     }
 }

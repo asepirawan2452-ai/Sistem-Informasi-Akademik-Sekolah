@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace SistemInformasiNilaiAkademik.Models
 {
     [Table("mapel")]
-    public class Mapel
+    public class Mapel : ISoftDeletable
     {
         [Key]
         [Column("id_mapel")]
@@ -37,6 +37,15 @@ namespace SistemInformasiNilaiAkademik.Models
         [Column("status")]
         public string Status { get; set; } = "Aktif";
 
+        [Column("is_deleted")]
+        public bool IsDeleted { get; set; }
+
+        [Column("deleted_at")]
+        public DateTime? DeletedAt { get; set; }
+
+        [Column("deleted_by")]
+        public int? DeletedBy { get; set; }
+
         [ForeignKey("IdJurusan")]
         public virtual Jurusan? Jurusan { get; set; }
 
@@ -44,5 +53,6 @@ namespace SistemInformasiNilaiAkademik.Models
         public virtual ICollection<PenugasanMengajar> PenugasanList { get; set; } = new List<PenugasanMengajar>();
         public virtual ICollection<Nilai> NilaiList { get; set; } = new List<Nilai>();
         public virtual ICollection<RekapNilai> RekapNilaiList { get; set; } = new List<RekapNilai>();
+        public virtual ICollection<Kehadiran> KehadiranList { get; set; } = new List<Kehadiran>();
     }
 }

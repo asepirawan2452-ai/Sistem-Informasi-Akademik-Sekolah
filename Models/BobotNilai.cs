@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace SistemInformasiNilaiAkademik.Models
 {
     [Table("bobot_nilai")]
-    public class BobotNilai
+    public class BobotNilai : ISoftDeletable
     {
         [Key]
         [Column("id_bobot")]
@@ -22,6 +22,15 @@ namespace SistemInformasiNilaiAkademik.Models
         [Range(0, 100)]
         [Column("persentase", TypeName = "decimal(5,2)")]
         public decimal Persentase { get; set; }
+
+        [Column("is_deleted")]
+        public bool IsDeleted { get; set; }
+
+        [Column("deleted_at")]
+        public DateTime? DeletedAt { get; set; }
+
+        [Column("deleted_by")]
+        public int? DeletedBy { get; set; }
 
         [ForeignKey("IdMapel")]
         public virtual Mapel? Mapel { get; set; }

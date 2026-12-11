@@ -1,0 +1,422 @@
+@model SistemInformasiNilaiAkademik.ViewModels.DaftarHadirViewModel
+@{
+    ViewData["Title"] = "Daftar Hadir Siswa";
+    decimal totalBobot = Model.BobotKehadiran + Model.BobotHarian + Model.BobotUTS + Model.BobotUAS;
+}
+
+<div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
+    <div>
+        <h3 class="fw-bold mb-1">Daftar Hadir Siswa @(Model.ShowDeleted ? "(Arsip Pertemuan Terhapus)" : "")</h3>
+        <p class="text-muted small mb-0">Semester berjalan: <strong>@Model.NamaPeriode</strong> &bull; Kehadiran otomatis dihitung sebagai nilai komponen <strong>Kehadiran</strong>.</p>
+    </div>
+    @if (Model.IdKelas > 0 && Model.IdMapel > 0)
+    {
+        <div class="d-flex flex-wrap gap-2">
+            @if (Model.ShowDeleted)
+            {
+                <a asp-action="DaftarHadir" asp-route-idKelas="@Model.IdKelas" asp-route-idMapel="@Model.IdMapel" class="btn btn-nev-outline">&larr; Kembali ke Daftar Hadir</a>
+            }
+            else
+            {
+                <a asp-action="DaftarHadir" asp-route-idKelas="@Model.IdKelas" asp-route-idMapel="@Model.IdMapel" asp-route-showDeleted="true" class="btn btn-nev-outline">
+                    Arsip Terhapus (@Model.DaftarPertemuanTerhapus.Count)
+                </a>
+                <button type="button" class="btn btn-nev-settings" data-bs-toggle="modal" data-bs-target="#modalBobotMapel">
+                    Atur Bobot Kehadiran (@Model.BobotKehadiran.ToString("0.##")%)
+                </button>
+            }
+        </div>
+    }
+</div>
+
+<!-- Filter Selection Form -->
+<div class="nev-card mb-4">
+    <form method="get" asp-action="DaftarHadir" class="row g-3 align-items-end">
+        @if (Model.ShowDeleted)
+        {
+            <input type="hidden" name="showDeleted" value="true" />
+        }
+        <div class="col-md-5">
+            <label class="form-label-nev">Kelas / Rombel *</label>
+            <select name="idKelas" asp-items="ViewBag.KelasList" class="form-select form-select-nev" onchange="this.form.submit()">
+                <option value="">-- Pilih Kelas --</option>
+            </select>
+        </div>
+        <div class="col-md-5">
+            <label class="form-label-nev">Mata Pelajaran *</label>
+            <select name="idMapel" asp-items="ViewBag.MapelList" class="form-select form-select-nev" onchange="this.form.submit()">
+                <option value="">-- Pilih Mata Pelajaran --</option>
+            </select>
+        </div>
+        <div class="col-md-2">
+            <button type="submit" class="btn btn-nev-search w-100">Tampilkan</button>
+        </div>
+    </form>
+</div>
+
+@if (Model.IdKelas > 0 && Model.IdMapel > 0)
+{
+    <!-- Ringkasan Bobot Komponen Saat Ini -->
+    <div class="nev-card mb-4 py-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="fw-bold small text-muted text-uppercase me-1">Bobot Nilai @Model.NamaMapel:</span>
+                <span class="badge bg-light text-dark border">Kehadiran: <strong>@Model.BobotKehadiran.ToString("0.##")%</strong></span>
+                <span class="badge bg-light text-dark border">Harian: <strong>@Model.BobotHarian.ToString("0.##")%</strong></span>
+                <span class="badge bg-light text-dark border">UTS: <strong>@Model.BobotUTS.ToString("0.##")%</strong></span>
+                <span class="badge bg-light text-dark border">UAS: <strong>@Model.BobotUAS.ToString("0.##")%</strong></span>
+                <span class="badge-pill-status @(totalBobot == 100m ? "status-aktif" : "status-nonaktif")">Total @totalBobot.ToString("0.##")%</span>
+            </div>
+            @if (Model.BobotKehadiran == 0m && !Model.ShowDeleted)
+            {
+                <span class="text-warning small fw-semibold">Bobot Kehadiran masih 0%. Klik "Atur Bobot Kehadiran" agar nilai kehadiran masuk ke Nilai Akhir.</span>
+            }
+        </div>
+    </div>
+
+    @if (Model.ShowDeleted)
+    {
+        <div class="nev-card">
+            <div class="nev-card-header">
+                <div>
+                    <h5 class="nev-card-title">Arsip Pertemuan Terhapus</h5>
+                    <div class="text-muted small">Pulihkan daftar hadir atau hapus permanen dari database</div>
+                </div>
+            </div>
+            <div class="table-responsive">
+                <table class="table-nev">
+                    <thead>
+                        <tr>
+                            <th>Nama Pertemuan</th>
+                            <th>Tanggal</th>
+                            <th class="text-end">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in Model.DaftarPertemuanTerhapus)
+                        {
+                            <tr>
+                                <td class="fw-bold">@item.Pertemuan</td>
+                                <td>@item.Tanggal.ToString("dd MMMM yyyy")</td>
+                                <td class="text-end">
+                                    <div class="d-inline-flex gap-1">
+                                        <form asp-action="RestorePertemuan" method="post" class="d-inline">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="idKelas" value="@Model.IdKelas" />
+                                            <input type="hidden" name="idMapel" value="@Model.IdMapel" />
+                                            <input type="hidden" name="idPeriode" value="@Model.IdPeriode" />
+                                            <input type="hidden" name="pertemuan" value="@item.Pertemuan" />
+                                            <button type="submit" class="btn btn-sm btn-nev-success py-1 px-2">Pulihkan</button>
+                                        </form>
+                                        <form asp-action="HardDeletePertemuan" method="post" class="d-inline"
+                                              data-swal-confirm="Hapus permanen data kehadiran @item.Pertemuan dari database? Tindakan ini tidak dapat dibatalkan."
+                                              data-swal-title="Hapus Permanen"
+                                              data-swal-icon="warning"
+                                              data-swal-confirm-text="Ya, Hapus Permanen">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="idKelas" value="@Model.IdKelas" />
+                                            <input type="hidden" name="idMapel" value="@Model.IdMapel" />
+                                            <input type="hidden" name="idPeriode" value="@Model.IdPeriode" />
+                                            <input type="hidden" name="pertemuan" value="@item.Pertemuan" />
+                                            <button type="submit" class="btn btn-sm btn-nev-danger py-1 px-2">Hapus Permanen</button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                        @if (!Model.DaftarPertemuanTerhapus.Any())
+                        {
+                            <tr>
+                                <td colspan="3" class="text-center py-4 text-muted">Tidak ada daftar hadir terhapus.</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+    else
+    {
+        <!-- Navigasi Pertemuan -->
+        <div class="nev-card mb-4 p-3 bg-light border">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <span class="fw-bold small text-muted text-uppercase me-1">Pilih Pertemuan:</span>
+                    @foreach (var p in Model.DaftarPertemuanAda)
+                    {
+                        <a asp-action="DaftarHadir"
+                           asp-route-idKelas="@Model.IdKelas"
+                           asp-route-idMapel="@Model.IdMapel"
+                           asp-route-pertemuan="@p.Pertemuan"
+                           class="btn btn-sm @(Model.Pertemuan == p.Pertemuan ? "btn-nev-primary" : "btn-nev-outline")"
+                           style="border-radius: 20px;">
+                            @p.Pertemuan (@p.Tanggal.ToString("dd/MM"))
+                        </a>
+                    }
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-sm btn-nev-success" data-bs-toggle="modal" data-bs-target="#modalTambahPertemuan">
+                        + Tambah Pertemuan
+                    </button>
+                    @if (Model.SiswaKehadiranList.Any(s => s.IdKehadiran.HasValue))
+                    {
+                        <form asp-action="HapusPertemuan" method="post" class="d-inline"
+                              data-swal-confirm="Hapus daftar hadir @Model.Pertemuan? Data akan dipindahkan ke arsip terhapus (soft delete) dan skor kehadiran akan dihitung ulang."
+                              data-swal-title="Hapus Pertemuan"
+                              data-swal-icon="warning"
+                              data-swal-confirm-text="Ya, Hapus">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="idKelas" value="@Model.IdKelas" />
+                            <input type="hidden" name="idMapel" value="@Model.IdMapel" />
+                            <input type="hidden" name="idPeriode" value="@Model.IdPeriode" />
+                            <input type="hidden" name="pertemuan" value="@Model.Pertemuan" />
+                            <button type="submit" class="btn btn-sm btn-nev-danger">Hapus @Model.Pertemuan</button>
+                        </form>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <!-- Lembar Presensi Siswa -->
+        <div class="nev-card mb-4">
+            <form asp-action="SimpanDaftarHadir" method="post">
+                @Html.AntiForgeryToken()
+                <input type="hidden" asp-for="IdKelas" />
+                <input type="hidden" asp-for="IdMapel" />
+                <input type="hidden" asp-for="IdPeriode" />
+                <input type="hidden" asp-for="Pertemuan" />
+
+                <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 pb-3 border-bottom gap-2">
+                    <div>
+                        <h5 class="fw-bold mb-0">
+                            Presensi @Model.NamaMapel
+                            <span class="badge" style="background-color: var(--primary-color);">@Model.Pertemuan</span>
+                        </h5>
+                        <div class="text-muted small mt-1">Kelas: <strong>@Model.NamaKelas</strong> &bull; Periode: @Model.NamaPeriode</div>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        <label asp-for="Tanggal" class="form-label-nev mb-0">Tanggal:</label>
+                        <input asp-for="Tanggal" type="date" class="form-control form-control-nev" style="width: auto;" required />
+                    </div>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table-nev">
+                        <thead>
+                            <tr>
+                                <th style="width: 55px;">No</th>
+                                <th style="width: 130px;">NIS</th>
+                                <th>Nama Siswa</th>
+                                <th style="width: 240px;">Status Kehadiran</th>
+                                <th>Keterangan</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @{ int no = 1; }
+                            @foreach (var item in Model.SiswaKehadiranList)
+                            {
+                                <tr>
+                                    <td>@(no++)</td>
+                                    <td class="fw-semibold">@item.Nis</td>
+                                    <td class="fw-bold">@item.NamaSiswa</td>
+                                    <td>
+                                        <select name="statusInputs[@item.IdSiswa]" class="form-select form-select-nev">
+                                            <option value="Hadir" selected="@(item.StatusKehadiran == "Hadir")">Hadir (100%)</option>
+                                            <option value="Izin" selected="@(item.StatusKehadiran == "Izin")">Izin (50%)</option>
+                                            <option value="Sakit" selected="@(item.StatusKehadiran == "Sakit")">Sakit (50%)</option>
+                                            <option value="Alpa" selected="@(item.StatusKehadiran == "Alpa")">Alpa (0%)</option>
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <input type="text" name="keteranganInputs[@item.IdSiswa]" value="@item.Keterangan" class="form-control form-control-nev" placeholder="Opsional..." maxlength="255" />
+                                    </td>
+                                </tr>
+                            }
+                            @if (!Model.SiswaKehadiranList.Any())
+                            {
+                                <tr>
+                                    <td colspan="5" class="text-center py-4 text-muted">Belum ada siswa aktif terdaftar di kelas ini.</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                @if (Model.SiswaKehadiranList.Any())
+                {
+                    <div class="mt-4 pt-3 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="text-muted small">
+                            * Skor Kehadiran dihitung otomatis: <code>((Hadir + 0.5 &times; (Izin + Sakit)) / Total Pertemuan) &times; 100</code>.
+                        </div>
+                        <button type="submit" class="btn btn-nev-primary px-4 py-2">
+                            Simpan Daftar Hadir @Model.Pertemuan
+                        </button>
+                    </div>
+                }
+            </form>
+        </div>
+
+        <!-- Ringkasan Kehadiran & Skor Bobot -->
+        @if (Model.RingkasanKehadiran.Any())
+        {
+            <div class="nev-card">
+                <div class="nev-card-header">
+                    <div>
+                        <h5 class="nev-card-title">Rekapitulasi Kehadiran &amp; Nilai Bobot Kehadiran</h5>
+                        <div class="text-muted small">Akumulasi kehadiran seluruh pertemuan yang menjadi nilai komponen Kehadiran</div>
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table-nev">
+                        <thead>
+                            <tr>
+                                <th style="width: 55px;">No</th>
+                                <th>NIS</th>
+                                <th>Nama Siswa</th>
+                                <th class="text-center">Hadir</th>
+                                <th class="text-center">Izin</th>
+                                <th class="text-center">Sakit</th>
+                                <th class="text-center">Alpa</th>
+                                <th class="text-center">Pertemuan</th>
+                                <th class="text-center" style="background-color: var(--primary-light); color: var(--primary-color);">Skor Kehadiran</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @{ int rNo = 1; }
+                            @foreach (var r in Model.RingkasanKehadiran)
+                            {
+                                <tr>
+                                    <td>@(rNo++)</td>
+                                    <td class="fw-semibold">@r.Nis</td>
+                                    <td class="fw-bold">@r.NamaSiswa</td>
+                                    <td class="text-center text-success fw-bold">@r.Hadir</td>
+                                    <td class="text-center text-primary fw-semibold">@r.Izin</td>
+                                    <td class="text-center text-warning fw-semibold">@r.Sakit</td>
+                                    <td class="text-center text-danger fw-bold">@r.Alpa</td>
+                                    <td class="text-center">@r.TotalPertemuan</td>
+                                    <td class="text-center fw-bold fs-6" style="background-color: #f0fdf4; color: var(--primary-color);">
+                                        @r.SkorKehadiran.ToString("0.##")
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+    }
+}
+else
+{
+    <div class="nev-card text-center py-5">
+        <h5 class="fw-bold mb-1">Belum Ada Kelas atau Mata Pelajaran</h5>
+        <p class="text-muted small mb-0">Pastikan Anda memiliki penugasan mengajar pada semester aktif atau hubungi Administrator.</p>
+    </div>
+}
+
+<!-- Modal Tambah Pertemuan -->
+<div class="modal fade" id="modalTambahPertemuan" tabindex="-1" aria-labelledby="modalPertemuanLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content" style="border-radius: 16px;">
+            <div class="modal-header border-0 pb-0">
+                <h5 class="modal-title fw-bold" id="modalPertemuanLabel">Tambah Pertemuan Daftar Hadir</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+            </div>
+            <form method="get" asp-action="DaftarHadir">
+                <input type="hidden" name="idKelas" value="@Model.IdKelas" />
+                <input type="hidden" name="idMapel" value="@Model.IdMapel" />
+                <div class="modal-body py-3">
+                    <div class="mb-3">
+                        <label class="form-label-nev">Nama Pertemuan *</label>
+                        <input type="text" name="pertemuanBaru" class="form-control form-control-nev" value="Pertemuan @(Model.DaftarPertemuanAda.Count + 1)" required />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label-nev">Tanggal Pertemuan *</label>
+                        <input type="date" name="tanggalBaru" class="form-control form-control-nev" value="@DateTime.Today.ToString("yyyy-MM-dd")" required />
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-nev-outline" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="btn btn-nev-primary">Buat &amp; Isi Presensi</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modal Atur Bobot Komponen (termasuk Kehadiran) -->
+<div class="modal fade" id="modalBobotMapel" tabindex="-1" aria-labelledby="modalBobotLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content" style="border-radius: 16px;">
+            <div class="modal-header border-0 pb-0">
+                <h5 class="modal-title fw-bold" id="modalBobotLabel">Atur Bobot Nilai (@Model.NamaMapel)</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+            </div>
+            <form asp-action="SimpanBobotMapel" method="post">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="idKelas" value="@Model.IdKelas" />
+                <input type="hidden" name="idMapel" value="@Model.IdMapel" />
+                <input type="hidden" name="idPeriode" value="@Model.IdPeriode" />
+                <input type="hidden" name="pertemuan" value="@Model.Pertemuan" />
+                <div class="modal-body py-3">
+                    <p class="text-muted small">Masukkan persentase komponen penilaian (termasuk <strong>Kehadiran</strong>). Total wajib tepat <strong>100%</strong>.</p>
+                    <div class="row g-3">
+                        <div class="col-6">
+                            <label class="form-label-nev">Bobot Kehadiran (%)</label>
+                            <input type="number" step="0.01" min="0" max="100" name="bobotKehadiran" id="guruBobotKehadiran" class="form-control form-control-nev guru-bobot-input" value="@Model.BobotKehadiran.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" required />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label-nev">Bobot Harian (%)</label>
+                            <input type="number" step="0.01" min="0" max="100" name="bobotHarian" id="guruBobotHarian" class="form-control form-control-nev guru-bobot-input" value="@Model.BobotHarian.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" required />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label-nev">Bobot UTS (%)</label>
+                            <input type="number" step="0.01" min="0" max="100" name="bobotUTS" id="guruBobotUTS" class="form-control form-control-nev guru-bobot-input" value="@Model.BobotUTS.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" required />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label-nev">Bobot UAS (%)</label>
+                            <input type="number" step="0.01" min="0" max="100" name="bobotUAS" id="guruBobotUAS" class="form-control form-control-nev guru-bobot-input" value="@Model.BobotUAS.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" required />
+                        </div>
+                    </div>
+                    <div class="mt-3 p-2 rounded-3 bg-light border d-flex justify-content-between align-items-center">
+                        <span class="small fw-semibold">Total Akumulasi:</span>
+                        <span class="fw-bold" id="guruTotalBobotLabel">@totalBobot.ToString("0.##")%</span>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-nev-outline" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="btn btn-nev-primary" id="btnSaveGuruBobot">Simpan Bobot &amp; Hitung Ulang</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            function updateGuruBobotTotal() {
+                var k = parseFloat(document.getElementById('guruBobotKehadiran')?.value) || 0;
+                var h = parseFloat(document.getElementById('guruBobotHarian')?.value) || 0;
+                var u = parseFloat(document.getElementById('guruBobotUTS')?.value) || 0;
+                var a = parseFloat(document.getElementById('guruBobotUAS')?.value) || 0;
+                var total = Math.round((k + h + u + a) * 100) / 100;
+                var lbl = document.getElementById('guruTotalBobotLabel');
+                var btn = document.getElementById('btnSaveGuruBobot');
+                if (!lbl || !btn) return;
+                lbl.textContent = total + '%';
+                if (total === 100) {
+                    lbl.style.color = '#059669';
+                    btn.disabled = false;
+                } else {
+                    lbl.style.color = '#dc2626';
+                    btn.disabled = true;
+                }
+            }
+            document.querySelectorAll('.guru-bobot-input').forEach(function (el) {
+                el.addEventListener('input', updateGuruBobotTotal);
+            });
+            updateGuruBobotTotal();
+        })();
+    </script>
+}
